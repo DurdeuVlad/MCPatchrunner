@@ -51,3 +51,19 @@ python -m mcpatchrunner.announce OWNER/REPOSITORY --db path/to/state.db --channe
 ```
 
 The confirmations are operator assertions; the program cannot verify another worker is stopped or that a message is absent. A mistaken assertion can cause a duplicate. Resolution applies only to the specified uncertain release and still requires a successful public-source scan before sending queued work.
+
+## Dashboard login foundation
+
+The dashboard currently provides a single admin login and logout, not source-management screens. Install the optional dashboard dependencies in a virtual environment:
+
+```sh
+python -m pip install -r requirements-dashboard.txt
+python -m mcpatchrunner.dashboard --db path/to/dashboard.db --init
+python -m mcpatchrunner.dashboard --db path/to/dashboard.db
+```
+
+Initialization prompts privately for a new password of at least 12 characters; there is no default password or command-line password option. Keep the database private and backed up. Passwords are stored as salted scrypt hashes; revocable session tokens are stored as hashes. The application uses a production Waitress server and binds to `127.0.0.1:8080` by default. It does not provide TLS itself. Login attempts are limited globally (five in five minutes), persist across restarts, and a single password verification is processed at a time; a lockout affects the one administrator. Run only one dashboard process per database.
+
+For remote access, use an HTTPS reverse proxy with an appropriate private access layer; never expose this HTTP server directly to the internet. Configure the proxy to forward the intended Host header and start the application with `--https-cookie --trusted-host YOUR_DASHBOARD_HOST`. This sets the session cookie's Secure flag; it does not enable TLS. The application does not trust forwarded client or scheme headers. Default accepted Host values are `localhost`, `127.0.0.1`, and `[::1]`; an explicit trusted host replaces that list. Remote bind is an explicit choice with `--bind` and should be restricted to the proxy interface. Cookies are HttpOnly and SameSite=Lax, and login and logout forms require CSRF tokens. Use one dashboard process so the password-work limit applies globally. Do not put credentials in command-line arguments, logs, or configuration exports.
+
+Install the optional dependencies before running the full test suite: `python -m unittest discover -s tests -v`. The HTTPS cookie behavior is tested with a simulated HTTPS request; real TLS termination and a remote access proxy are not configured or verified by this slice.

@@ -31,3 +31,7 @@ Repository default branch protections, initial channel IDs, actual API credentia
 4. **Full product** — configured projects, both source types, optional two-stage AI, management surfaces, security and homelab operations. Evidence: acceptance cases and real integration testing. Status: not started.
 
 No implementation, release date, feature-complete claim, or budget is implied by these milestones.
+
+## Dashboard implementation choice (2026-12-03)
+
+The first authentication slice uses Flask with Waitress as its WSGI server, retaining SQLite for local state. The server defaults to loopback and does not terminate TLS; remote access requires HTTPS and a private access proxy. Passwords use salted scrypt and sessions are revocable server-side. This is a local implementation choice, not a claim that the full dashboard or deployment exists.
