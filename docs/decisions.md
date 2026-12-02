@@ -15,9 +15,13 @@ Status: draft; date 2026-12-02.
 | One server, SQLite, Docker, 5-minute polling | Proposed | Operationally small initial deployment; revisit based on measured needs. |
 | No auto-match on normalized version alone | Proposed, evidence-backed | HeapHammer duplicate tags and Gatehouse loader-specific tags create ambiguity. |
 
+## Initial implementation stack
+
+The GitHub baseline slice uses Python 3.10+ standard-library HTTP and SQLite with no third-party runtime dependencies. This is a reversible local choice for a small self-hosted service, not a claim that the broader product or its live integrations are complete. SQLite persists the baseline and release IDs atomically; see the root README for usage and limitations.
+
 ## Open decisions
 
-Repository default branch protections, initial channel IDs, actual API credentials/model IDs/usage budgets, technology stack, first deployment hostname and access layer, inclusion of forks and public but license-uncertain projects, and exact discovery auto-enrollment policy. Public should not be presented as automatically open source.
+Repository default branch protections, initial channel IDs, actual API credentials/model IDs/usage budgets, later stack changes, first deployment hostname and access layer, inclusion of forks and public but license-uncertain projects, and exact discovery auto-enrollment policy. Public should not be presented as automatically open source.
 
 ## Milestones
 
