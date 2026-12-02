@@ -6,3 +6,4 @@ __pycache__/
 *.db-shm
 node_modules/
 dist/
+web-dist/
