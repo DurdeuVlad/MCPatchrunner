@@ -81,4 +81,4 @@ The confirmations are operator assertions; the program cannot verify another wor
 
 ## Offline React preview
 
-Run `npm ci`, `npm run typecheck`, `npm test`, `npm run build:web`, then `npm run serve:web` and open http://127.0.0.1:8000. This overview uses in-memory sample data only; the filter offers attention, empty and error examples. Refresh resets the view. There is no authentication, persistence or provider connection in this slice. Material UI and complete workflows follow separately.
+Run `npm ci`, `npm run typecheck`, `npm test`, `npm run build:web`, then `npm run serve:web` and open http://127.0.0.1:8000. This overview uses in-memory sample data only; the filter offers attention, empty and error examples. Refresh resets the view. There is no authentication, persistence or provider connection in this slice. The preview uses Material UI status chips and a retry button; complete workflows follow separately.

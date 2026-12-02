@@ -13,3 +13,11 @@ test('mock overview renders project, release and delivery context', async () => 
   assert.match(markup, /<select/);
   assert.match(markup, /<style[^>]*data-emotion="css [^"]+"[^>]*>[^<]*background:#e2f2e7/);
 });
+
+test('Material UI renders status and accessible retry controls', async () => {
+  const { App } = await import(pathToFileURL(process.cwd() + '/web-dist/app-test.mjs').href);
+  const overview = renderToStaticMarkup(createElement(App));
+  const error = renderToStaticMarkup(createElement(App, { initialView: 'error' }));
+  assert.match(overview, /MuiChip-root/);
+  assert.match(error, /<button[^>]*MuiButton-root[^>]*>.*Try again/);
+});
