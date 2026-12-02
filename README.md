@@ -78,3 +78,7 @@ python -m mcpatchrunner.announce OWNER/REPOSITORY --db path/to/state.db --channe
 ```
 
 The confirmations are operator assertions; the program cannot verify another worker is stopped or that a message is absent. A mistaken assertion can cause a duplicate. Resolution applies only to the specified uncertain release and still requires a successful public-source scan before sending queued work.
+
+## Offline React preview
+
+Run `npm ci`, `npm run typecheck`, `npm test`, `npm run build:web`, then `npm run serve:web` and open http://127.0.0.1:8000. This overview uses in-memory sample data only; the filter offers attention, empty and error examples. Refresh resets the view. There is no authentication, persistence or provider connection in this slice. Material UI and complete workflows follow separately.
