@@ -2,12 +2,12 @@ import { DatabaseSync } from 'node:sqlite';
 
 export class BaselineError extends Error {}
 
-type RecordValue = Record<string, unknown>;
-function record(value: unknown): RecordValue {
+export type RecordValue = Record<string, unknown>;
+export function record(value: unknown): RecordValue {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new BaselineError('Invalid mock fixture');
   return value as RecordValue;
 }
-function positiveId(value: unknown): bigint {
+export function positiveId(value: unknown): bigint {
   if (typeof value !== 'string' || !/^[1-9][0-9]*$/.test(value) || value.length > 19) throw new BaselineError('IDs must be positive decimal strings');
   const id = BigInt(value);
   if (id > 9223372036854775807n) throw new BaselineError('ID exceeds SQLite integer range');
