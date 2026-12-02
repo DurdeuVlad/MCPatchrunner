@@ -17,7 +17,7 @@ Status: draft; date 2026-12-02.
 
 ## Initial implementation stack
 
-The GitHub baseline slice uses Python 3.10+ standard-library HTTP and SQLite with no third-party runtime dependencies. This is a reversible local choice for a small self-hosted service, not a claim that the broader product or its live integrations are complete. SQLite persists the baseline and release IDs atomically; see the root README for usage and limitations.
+The owner selected TypeScript, React and Material UI, with all external integrations mocked for now. The TypeScript migration starts with a local-fixture baseline using SQLite; Node 24's `node:sqlite` is experimental. The existing Python GitHub baseline and delivery code remains only as legacy during the rewrite and must not be used for real API calls under the current direction. The broader product is not yet complete; see the root README for usage and limitations.
 
 ## Open decisions
 
