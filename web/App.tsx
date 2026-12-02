@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import styled from '@emotion/styled';
+
+const MockBadge = styled.span({ background: '#e2f2e7', border: '1px solid #cfe7d7', borderRadius: '99px', color: '#37664b', padding: '7px 12px', fontSize: '12px', fontWeight: 600 });
 type View = 'all' | 'attention' | 'empty' | 'error';
 const releases = [
   { project: 'HeapHammer', version: 'v1.2.1', source: 'GitHub', status: 'Delivered', note: 'Performance improvements and fixes', date: 'Today, 10:42' },
@@ -9,7 +12,7 @@ export function App() {
   const [view, setView] = useState<View>('all');
   const shown = view === 'attention' ? releases.filter(item => item.status !== 'Delivered') : releases;
   return <div className="app"><aside className="sidebar"><div className="brand"><span className="brand-mark">M</span><span>MCPatchrunner<small>Release workspace</small></span></div><div className="nav-label">WORKSPACE</div><nav aria-label="Main navigation"><span className="nav-active" aria-current="page">Overview</span></nav><div className="side-bottom"><span className="pulse" /> Local preview<small>Simulated data only</small></div></aside>
-    <main><header><div><div className="eyebrow">WORKSPACE / OVERVIEW</div><h1>Release overview</h1><p>A quiet place to keep track of what is shipping.</p></div><span className="mock-badge"><span className="pulse" /> Mock mode</span></header>
+    <main><header><div><div className="eyebrow">WORKSPACE / OVERVIEW</div><h1>Release overview</h1><p>A quiet place to keep track of what is shipping.</p></div><MockBadge><span className="pulse" /> Mock mode</MockBadge></header>
       <div className="notice"><strong>Local preview</strong><span>Everything here is simulated. Changes reset on refresh; no accounts or provider connections are active.</span></div>
       <section aria-label="Summary" className="metrics"><article><span>Tracked projects</span><strong>3</strong><small>Across your workspace</small></article><article><span>Recent releases</span><strong>3</strong><small>In this sample</small></article><article><span>Needs attention</span><strong>2</strong><small>Pending or uncertain</small></article></section>
       <section className="panel" aria-labelledby="recent-title"><div className="panel-heading"><div><div className="eyebrow">RELEASE ACTIVITY</div><h2 id="recent-title">Recent releases</h2><p>Review the latest simulated activity.</p></div><label className="filter">Show <select value={view} onChange={event => setView(event.target.value as View)}><option value="all">All releases</option><option value="attention">Needs attention</option><option value="empty">Empty example</option><option value="error">Error example</option></select></label></div>
