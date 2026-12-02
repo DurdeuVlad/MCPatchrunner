@@ -208,25 +208,6 @@ select:focus-visible,button:focus-visible {
   font-size:11px;
   color:#99a59d
 }
-.status {
-  border-radius:99px;
-  padding:5px 9px;
-  font-size:11px;
-  font-weight:650;
-  white-space:nowrap
-}
-.delivered {
-  background:#e8f5eb;
-  color:#407654
-}
-.pending {
-  background:#faf1db;
-  color:#8e6c1d
-}
-.needs-review {
-  background:#fcebe6;
-  color:#a05844
-}
 .state {
   border-top:1px solid #edf0ed;
   padding:48px 26px;
@@ -300,9 +281,6 @@ h1 {
 .project-icon {
   width:34px;
   height:34px
-}
-.status {
-  font-size:10px
 }
 .panel-footer span,footer span {
   display:none
