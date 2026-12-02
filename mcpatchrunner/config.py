@@ -136,8 +136,15 @@ def resume(db_path, source, catch_up=False, confirm_burst=False, now=None):
         if state != (0, version):
             raise ConfigError("Source state changed during the scan; retry")
         unseen = []
+        scanned = {}
         for item in releases:
-            if db.execute("SELECT 1 FROM seen_releases WHERE repository=? AND release_id=?", (repo, item["id"])).fetchone():
+            rid = item["id"]
+            if rid in scanned:
+                if catch_up and scanned[rid] != item:
+                    raise ConfigError("Conflicting duplicate release data; retry the scan")
+                continue
+            scanned[rid] = item
+            if db.execute("SELECT 1 FROM seen_releases WHERE repository=? AND release_id=?", (repo, rid)).fetchone():
                 continue
             published, content = None, None
             if catch_up:

@@ -137,6 +137,27 @@ class ConfigTests(unittest.TestCase):
         with sqlite3.connect(self.db) as db:
             self.assertTrue(db.execute("SELECT 1 FROM seen_releases WHERE release_id=8").fetchone())
 
+    def test_catchup_deduplicates_before_counting_and_enqueuing(self):
+        self.add(); config.pause(self.db, "owner/repo")
+        recent = (self.now - timedelta(days=1)).isoformat()
+        items = [release(i, recent) for i in range(2, 7)]
+        with patch.object(config, "fetch_releases", return_value=(123, items + [dict(items[0])])):
+            self.assertEqual(config.resume(self.db, "owner/repo", catch_up=True, now=self.now), 5)
+        self.assertEqual(self.items(), [(i, "queued") for i in range(2, 7)])
+
+    def test_conflicting_duplicate_catchup_fails_without_changes(self):
+        self.add(); config.pause(self.db, "owner/repo")
+        recent = (self.now - timedelta(days=1)).isoformat()
+        first = release(2, recent)
+        changed = dict(first, body="different notes")
+        with patch.object(config, "fetch_releases", return_value=(123, [first, changed])):
+            with self.assertRaisesRegex(config.ConfigError, "Conflicting duplicate"):
+                config.resume(self.db, "owner/repo", catch_up=True, now=self.now)
+        self.assertFalse(config.get(self.db, "owner/repo")["enabled"])
+        self.assertEqual(self.items(), [])
+        with sqlite3.connect(self.db) as db:
+            self.assertFalse(db.execute("SELECT 1 FROM seen_releases WHERE release_id=2").fetchone())
+
     def test_skip_does_not_render_missed_release_content(self):
         self.add(); config.pause(self.db, "owner/repo")
         bad = release(3, notes="invalid \ud800")
