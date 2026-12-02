@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlsplit
 from urllib.request import Request, build_opener
 
 from .baseline import BaselineError, NoRedirect, fetch_releases, initialize, validate_repo
+from .config import ConfigError, ensure_legacy
 
 
 class DeliveryError(Exception):
@@ -32,7 +33,7 @@ def schema(db):
         PRIMARY KEY(repository, release_id))""")
 
 
-def announcement(repo, release):
+def announcement(repo, release, display_name=None):
     url = release.get("html_url")
     tag = release.get("tag_name")
     notes = release.get("body")
@@ -54,7 +55,7 @@ def announcement(repo, release):
     except (AttributeError, TypeError, ValueError):
         raise BaselineError("Invalid release publication timestamp") from None
     # Fixed-length identity and notes make room for the original source link.
-    heading = f"{repo} — {title[:150]} ({tag[:150]})\n"
+    heading = f"{display_name or repo} — {title[:150]} ({tag[:150]})\n"
     suffix = f"\nFull release: {url}"
     def units(value):
         try:
@@ -106,23 +107,31 @@ def enqueue(repo, db_path, channel):
         source = db.execute("SELECT github_id, include_prereleases FROM sources WHERE repository=?", (repo,)).fetchone()
         if source is None:
             raise DeliveryError("Repository must be baselined first")
-        configured = db.execute("SELECT channel FROM destinations WHERE repository=?", (repo,)).fetchone()
-        if configured and configured[0] != channel:
-            raise DeliveryError("Repository is already configured for another channel")
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            ensure_legacy(db, repo, channel)
+        except ConfigError as exc:
+            raise DeliveryError(str(exc)) from exc
+        state = db.execute("SELECT enabled,version,display_name FROM source_settings WHERE repository=?", (repo,)).fetchone()
+        if not state[0]:
+            raise DeliveryError("Source is paused")
     _, releases = fetch_releases(repo, bool(source[1]), expected_id=source[0])
     with closing(sqlite3.connect(db_path)) as db, db:
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("BEGIN IMMEDIATE")
-        configured = db.execute("SELECT channel FROM destinations WHERE repository=?", (repo,)).fetchone()
-        if configured and configured[0] != channel:
-            raise DeliveryError("Repository is already configured for another channel")
-        db.execute("INSERT OR IGNORE INTO destinations VALUES (?, ?)", (repo, channel))
+        try:
+            ensure_legacy(db, repo, channel)
+        except ConfigError as exc:
+            raise DeliveryError(str(exc)) from exc
+        current = db.execute("SELECT enabled,version,display_name FROM source_settings WHERE repository=?", (repo,)).fetchone()
+        if current != state or not current[0]:
+            raise DeliveryError("Source state changed during the scan; retry")
         count = 0
         for item in releases:
             rid = item["id"]
             if db.execute("SELECT 1 FROM seen_releases WHERE repository=? AND release_id=?", (repo, rid)).fetchone():
                 continue
-            published, content = announcement(repo, item)
+            published, content = announcement(repo, item, state[2])
             db.execute("INSERT INTO seen_releases VALUES (?, ?)", (repo, rid))
             db.execute("INSERT INTO announcements(repository, release_id, published, content, channel, state) VALUES (?, ?, ?, ?, ?, 'queued')", (repo, rid, published, content, channel))
             count += 1
@@ -163,6 +172,9 @@ def deliver(repo, db_path, token):
     while True:
         with closing(sqlite3.connect(db_path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            enabled = db.execute("SELECT enabled FROM source_settings WHERE repository=?", (repo,)).fetchone()
+            if enabled is None or not enabled[0]:
+                return "held: source paused or unconfigured"
             row = db.execute("SELECT release_id, channel, content, state, retry_at FROM announcements WHERE repository=? AND state != 'sent' ORDER BY published, release_id LIMIT 1", (repo,)).fetchone()
             if not row:
                 return "complete"
@@ -234,7 +246,7 @@ def main(argv=None):
         result = deliver(repo, args.db, token)
         print(f"Queued {added} release(s); {result}.")
         return 0 if result == "complete" else 1
-    except (BaselineError, DeliveryError, sqlite3.Error, OSError) as exc:
+    except (BaselineError, ConfigError, DeliveryError, sqlite3.Error, OSError) as exc:
         print(f"Announcement check failed: {exc}", file=sys.stderr)
         return 1
 

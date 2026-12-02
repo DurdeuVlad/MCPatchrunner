@@ -51,3 +51,11 @@ python -m mcpatchrunner.announce OWNER/REPOSITORY --db path/to/state.db --channe
 ```
 
 The confirmations are operator assertions; the program cannot verify another worker is stopped or that a message is absent. A mistaken assertion can cause a duplicate. Resolution applies only to the specified uncertain release and still requires a successful public-source scan before sending queued work.
+
+## Source configuration service
+
+The internal `mcpatchrunner.config` service supports GitHub sources via `add(db_path, "github", owner_repo, display_name, channel, include_prereleases=False)`, `get(db_path, owner_repo)`, `pause(db_path, owner_repo)` and `resume(db_path, owner_repo, catch_up=False, confirm_burst=False)`. Configuration reads contain no bot token. Adding a source records a complete baseline before enabling it. An existing baseline and channel are migrated when first read or used, preserving seen releases and delivery history. This is an internal service; management commands and interfaces are future work.
+
+Pause prevents new scans and delivery claims. A pause is rejected while a message is in flight because an issued Discord request cannot be recalled. Resume skips missed releases by default after a successful complete public scan. Explicit catch-up queues unseen releases from the preceding seven days; older releases become seen without announcements. Resume requires explicit `confirm_burst=True` when more than five queued announcements would become eligible, including jobs queued before the pause. Existing queued and uncertain jobs are preserved. Failed scans leave the source paused.
+
+CurseForge source validation and baseline are not yet implemented and the service rejects that provider explicitly; this issue remains incomplete until its dependent provider work is done.
