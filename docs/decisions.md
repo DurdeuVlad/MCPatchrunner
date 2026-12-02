@@ -7,7 +7,7 @@ Status: draft; date 2026-12-02.
 | Decision | Status | Rationale and alternatives |
 |---|---|---|
 | Name: MCPatchrunner | Confirmed by owner | Fits Minecraft origins and release delivery; keep source extensible. |
-| Open source; homelab production | Confirmed | Owner runs their own instance; no hosted SaaS assumed. License selection remains open. |
+| MIT open source; homelab production | Confirmed | Owner runs their own instance; no hosted SaaS assumed. |
 | GitHub + CurseForge | Confirmed | Existing publishing workflow. Polling proposed over inbound webhooks for a simpler homelab. |
 | Basic or Luna report → Terra writer | Confirmed roles | Deterministic baseline remains usable; exact API model names/access still unverified. |
 | Post on public release, edit for matching platform | Confirmed | Preserves one community announcement; fall back to another post if editing fails. |
@@ -17,7 +17,7 @@ Status: draft; date 2026-12-02.
 
 ## Open decisions
 
-License, repository default branch protections, initial channel IDs, actual API credentials/model IDs/usage budgets, technology stack, first deployment hostname and access layer, inclusion of forks and public but license-uncertain projects, and exact discovery auto-enrollment policy. Public should not be presented as automatically open source.
+Repository default branch protections, initial channel IDs, actual API credentials/model IDs/usage budgets, technology stack, first deployment hostname and access layer, inclusion of forks and public but license-uncertain projects, and exact discovery auto-enrollment policy. Public should not be presented as automatically open source.
 
 ## Milestones
 

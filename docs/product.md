@@ -16,7 +16,7 @@ Monitor selected public projects, announce eligible releases automatically, and 
 
 ## Confirmed decisions
 
-- MCPatchrunner is open source; specific license is not yet chosen.
+- MCPatchrunner is open source under the MIT license.
 - Initial sources: public GitHub releases and publicly available CurseForge files, initially covering the owner's open-source Minecraft mods.
 - Announce automatically once a release is public, subject to polling and delivery latency; no normal approval queue.
 - Prefer updating one existing Discord announcement with the matching CurseForge or GitHub link; fall back to a second post if the original cannot be edited.

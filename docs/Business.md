@@ -1,6 +1,6 @@
 # Business and product scope
 
-Status: draft. Ownership: Vlad Durdeu as initial maintainer; intended visibility: public/open source, license not yet chosen.
+Status: draft. Ownership: Vlad Durdeu as initial maintainer; intended visibility: public/open source under the MIT license.
 
 ## Problem and beneficiaries
 
@@ -16,4 +16,4 @@ Optional Luna report and Terra writer, both replaceable via configuration and fa
 
 ## Acceptance and unknowns
 
-Demonstrate the basic flow with a real test Discord channel and reachable providers, including no historical flood and persistence across restart. Research notes distinguish website observations from untested API behavior. Target stack, license, project/channel IDs, model access and credentials remain open. No production service has been built. See [product direction](product.md), [behavior](behavior.md), [decisions](decisions.md), and [milestones](Milestones.md).
+Demonstrate the basic flow with a real test Discord channel and reachable providers, including no historical flood and persistence across restart. Research notes distinguish website observations from untested API behavior. Target stack, project/channel IDs, model access and credentials remain open. No production service has been built. See [product direction](product.md), [behavior](behavior.md), [decisions](decisions.md), and [milestones](Milestones.md).

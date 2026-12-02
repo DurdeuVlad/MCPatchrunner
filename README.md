@@ -9,4 +9,4 @@ An open-source, self-hosted Discord release announcement bot. Product specificat
 - [Collaboration](docs/Collaboration.md) · [Open-source status](docs/OSS.md)
 - [Research index](docs/research/README.md)
 
-The initial intended production installation is Durdy Workshop on the maintainer's homelab. Open-source license and contribution policy remain to be chosen.
+The initial intended production installation is Durdy Workshop on the maintainer's homelab. Licensed under the [MIT License](LICENSE). Contribution policy remains to be finalized.

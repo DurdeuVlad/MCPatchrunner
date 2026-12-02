@@ -4,7 +4,7 @@ Status: draft. Owner: Vlad Durdeu. No dates promised. This document proposes seq
 
 ## M0 — Documented and connected project
 
-Outcome: public repository with the product direction and source-backed research; small reviewable issue/PR policy. Evidence: remote URL and committed documentation. Dependencies: authenticated GitHub CLI, license selection for a genuinely open-source release. Current state: documentation exists locally; remote creation blocked by CLI authentication.
+Outcome: public repository with the product direction and source-backed research; small reviewable issue/PR policy. Evidence: remote URL and committed documentation. Dependencies: GitHub repository creation and network access. Current state: documentation exists locally; remote creation blocked by this session's network access.
 
 ## M1 — One release reaches Discord
 
