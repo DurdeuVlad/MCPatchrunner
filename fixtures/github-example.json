@@ -1,0 +1,13 @@
+{
+  "repository": "example/project",
+  "id": "12345",
+  "public": true,
+  "pages": [
+    {
+      "releases": [
+        { "id": "67890", "draft": false, "prerelease": false, "published_at": "2026-01-01T00:00:00Z" }
+      ],
+      "next": null
+    }
+  ]
+}

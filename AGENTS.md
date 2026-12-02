@@ -17,4 +17,4 @@ Keep the basic workflow simple: configure public GitHub repositories and CurseFo
 
 ## Open decisions
 
-Language/stack, API credentials, and provider entitlements are not yet fixed. The project is MIT licensed. Record evidence and resolve reversible local choices within scope; do not pretend unresolved live integrations were tested.
+The owner selected TypeScript, React and Material UI. External integrations are mocked for now; do not call real provider APIs. API credentials and provider entitlements remain undecided. The project is MIT licensed. Record evidence and resolve reversible local choices within scope; do not pretend unresolved live integrations were tested.

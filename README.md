@@ -1,6 +1,6 @@
 # MCPatchrunner
 
-An open-source, self-hosted Discord release announcement bot. The GitHub baseline and one-shot Discord announcement slices are implemented; the wider product remains a draft specification and has not been deployed.
+An open-source, self-hosted release announcement bot. The product is being rewritten in TypeScript with mocked integrations; the wider product remains a draft specification and has not been deployed.
 
 - [Product direction](docs/product.md)
 - [Behavior and operations](docs/behavior.md)
@@ -12,7 +12,22 @@ An open-source, self-hosted Discord release announcement bot. The GitHub baselin
 The initial intended production installation is Durdy Workshop on the maintainer's homelab. Licensed under the [MIT License](LICENSE). Contribution policy remains to be finalized.
 
 
-## GitHub release baseline (first implementation slice)
+## TypeScript mocked baseline
+
+Use Node.js 24.11.1 or later in the Node 24 series. Install and test with `npm ci`, `npm run typecheck`, and `npm test`. Node's built-in `node:sqlite` is experimental in this runtime and may change; its warning is expected. No real provider API is contacted by this TypeScript slice.
+
+```sh
+npm run build
+npm run baseline:mock -- example/project --db path/to/state.db --fixture fixtures/github-example.json
+```
+
+Fixtures use decimal strings for repository and release IDs so that values above JavaScript's safe integer range are not rounded. Each page contains releases and a 1-based `next` page, or `null` for the final page. The baseline and seen IDs are committed only after all pages pass validation. Add `--include-prereleases` to include prereleases. The SQLite schema is compatible with the earlier Python baseline; existing announcement jobs and delivery states are preserved. Back up your database before migrating it.
+
+## Legacy Python implementation
+
+The following Python commands are historical and contact real provider APIs. The current mocked-only development direction does **not** use or run them; they remain temporarily as a reference until the TypeScript replacement covers their behavior.
+
+### GitHub release baseline (legacy)
 
 Python 3.10+ and SQLite are used via the standard library, keeping the initial self-hosted slice small and dependency-free. The stack is a reversible implementation choice; see [decisions](docs/decisions.md). Run from the repository root:
 
@@ -26,7 +41,7 @@ This read-only public GitHub scan records eligible release IDs and a completed b
 
 Run deterministic tests with `python -m unittest discover -s tests -v`.
 
-## Announce newly published GitHub releases
+### Announce newly published GitHub releases (legacy)
 
 After creating a baseline, supply a Discord bot token through the `DISCORD_BOT_TOKEN` environment variable and run a check with the same database and an authorized test channel ID:
 
