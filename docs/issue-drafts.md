@@ -1,8 +1,8 @@
 # Initial issue drafts
 
-Status: draft, not created on GitHub. All issues are unassigned, type feature unless noted, priority and labels not set, no date promised. Scope each issue and its PR to at most 1,000 added plus deleted text lines; split before implementation if it will not fit. Confirm stack and exact interfaces when starting. See [milestones](Milestones.md) and [AGENTS.md](../AGENTS.md).
+Status: historical drafts, superseded by the linked GitHub issues below. Checked 2026-12-02: the [issue tracker](https://github.com/DurdeuVlad/MCPatchrunner/issues) contains 23 open issues; consult each issue for its current scope, dependencies and status. M1 and M2 below are proposed outcomes, not GitHub milestone records. Scope each issue and its PR to at most 1,000 added plus deleted text lines; split before implementation if it will not fit. See [milestones](Milestones.md) and [AGENTS.md](../AGENTS.md).
 
-## 1. Baseline configured GitHub releases without posting history
+## 1. [Baseline configured GitHub releases without posting history](https://github.com/DurdeuVlad/MCPatchrunner/issues/1)
 
 **Intent:** Maintainers can begin watching a public repository without spamming old releases. **Milestone:** M1.
 
@@ -12,7 +12,7 @@ Status: draft, not created on GitHub. All issues are unassigned, type feature un
 
 **Scope:** source configuration, read-only GitHub fetching, persistent baseline; no Discord post or CurseForge. **Dependencies:** stack and storage choice, no live credentials needed for deterministic tests. **Verification:** fixtures for empty, populated and failed responses plus restart; prove real public API read when available. Status: needs-input for stack.
 
-## 2. Announce new GitHub releases to a configured Discord channel
+## 2. [Announce new GitHub releases to a configured Discord channel](https://github.com/DurdeuVlad/MCPatchrunner/issues/2)
 
 **Intent:** Community members see new releases without manual copy-paste. **Milestone:** M1.
 
@@ -22,7 +22,7 @@ Status: draft, not created on GitHub. All issues are unassigned, type feature un
 
 **Scope:** basic formatting, Discord send and persisted delivery. **Non-goals:** AI, CurseForge, web dashboard. **Dependencies:** issue 1; bot token and test server for end-to-end verification. **Verification:** meaningful automated tests plus controlled real Discord test when credentials are available. Status: needs-input for stack and test channel.
 
-## 3. Monitor public CurseForge files
+## 3. [Monitor public CurseForge files](https://github.com/DurdeuVlad/MCPatchrunner/issues/3)
 
 **Intent:** A community sees updates when CurseForge files become public. **Milestone:** M2.
 
@@ -32,7 +32,7 @@ Status: draft, not created on GitHub. All issues are unassigned, type feature un
 
 **Scope:** CurseForge source integration. **Non-goals:** automatic cross-platform matching or AI. **Dependencies:** issue 2 and CurseForge Core read API key; [research](research/curseforge.md). **Verification:** fixtures for pagination and failures plus real redacted API observations. Status: blocked on API access and visibility proof.
 
-## 4. Update an announcement when the same release reaches a second platform
+## 4. [Update an announcement when the same release reaches a second platform](https://github.com/DurdeuVlad/MCPatchrunner/issues/4)
 
 **Intent:** Keep one announcement when a known release later becomes available on another platform. **Milestone:** M2.
 
@@ -42,4 +42,4 @@ Status: draft, not created on GitHub. All issues are unassigned, type feature un
 
 **Scope:** linking and update behavior only. **Non-goals:** AI matching, broad discovery or deletion of prior announcements. **Dependencies:** issues 2 and 3. **Verification:** deterministic examples including duplicate tags and a real Discord message edit where available. Status: draft.
 
-Later milestones require separate small issues for operator controls, dashboard, CLI, deployment, and Luna/Terra evaluation and integration; do not treat these four issues as the whole product. Each eventual PR must include intent, expected behavior, acceptance evidence, user context, scope, non-goals, verification, risks and unknowns.
+The [issue tracker](https://github.com/DurdeuVlad/MCPatchrunner/issues) also contains separate issues for operator controls, dashboard, CLI, deployment, and Luna/Terra evaluation and integration; these four historical drafts are not the whole product. Each eventual PR must include intent, expected behavior, acceptance evidence, user context, scope, non-goals, verification, risks and unknowns.

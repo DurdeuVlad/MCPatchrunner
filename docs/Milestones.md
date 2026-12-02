@@ -1,10 +1,12 @@
 # Outcome milestones
 
-Status: draft. Owner: Vlad Durdeu. No dates promised. This document proposes sequencing; GitHub milestones and issues have not yet been created.
+Status: draft. Owner: Vlad Durdeu. No dates promised. M0–M4 below are proposed outcome milestones, not GitHub milestone records.
+
+Checked 2026-12-02: the [public repository](https://github.com/DurdeuVlad/MCPatchrunner) uses `main` as its default branch and has an [MIT license](../LICENSE). Its [issue tracker](https://github.com/DurdeuVlad/MCPatchrunner/issues) contains 23 open issues; the GitHub milestones API returned no milestone records. These observations describe repository setup, not implemented product behavior.
 
 ## M0 — Documented and connected project
 
-Outcome: public repository with the product direction and source-backed research; small reviewable issue/PR policy. Evidence: remote URL and committed documentation. Dependencies: GitHub repository creation and network access. Current state: documentation exists locally; remote creation blocked by this session's network access.
+Outcome: public repository with the product direction and source-backed research; small reviewable issue/PR policy. Evidence: the remote URL and committed documentation. As checked above, the repository and issue tracker exist; GitHub milestone records have not been created. The M0 outcome remains proposed, and the documentation remains draft.
 
 ## M1 — One release reaches Discord
 
