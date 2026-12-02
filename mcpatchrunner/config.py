@@ -28,6 +28,10 @@ def validate_channel(channel):
 def validate_name(name):
     if not isinstance(name, str) or not name.strip() or len(name) > 100 or any(ord(c) < 32 for c in name):
         raise ConfigError("Display name must be 1–100 printable characters")
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ConfigError("Display name must contain valid Unicode") from None
     return name.strip()
 
 

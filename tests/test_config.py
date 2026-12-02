@@ -35,6 +35,16 @@ class ConfigTests(unittest.TestCase):
         with sqlite3.connect(self.db) as db:
             self.assertEqual(db.execute("SELECT release_id FROM seen_releases").fetchall(), [(1,)])
 
+    def test_display_name_unicode_validation_precedes_scan_and_storage(self):
+        with patch.object(config, "fetch_releases", side_effect=AssertionError("must not scan")):
+            with self.assertRaisesRegex(config.ConfigError, "valid Unicode"):
+                config.add(self.db, "github", "owner/repo", "bad\ud800", "12345")
+        self.assertFalse(self.db.exists())
+        with patch.object(config, "fetch_releases", return_value=(123, [release(1)])):
+            result = config.add(self.db, "github", "owner/repo", "Étoile 🌟", "12345")
+        self.assertEqual(result["display_name"], "Étoile 🌟")
+        self.assertEqual(config.get(self.db, "owner/repo")["display_name"], "Étoile 🌟")
+
     def test_invalid_inputs_and_failed_baseline_never_enable(self):
         for args in [("curseforge", "123", "Name", "12345", False),
                      ("github", "owner/repo", "", "12345", False),
