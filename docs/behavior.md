@@ -1,6 +1,6 @@
 # Behavior and operating specification
 
-Status: draft. Commands and defaults are proposed interface contracts, not implemented functionality.
+Status: draft. Commands and defaults are proposed interface contracts, not implemented functionality. Deliver a simple configured-source polling and Discord-posting path first; detail below describes the wider direction and does not require one large implementation or PR.
 
 ## Sources and lifecycle
 

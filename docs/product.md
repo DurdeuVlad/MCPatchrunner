@@ -1,6 +1,6 @@
 # MCPatchrunner: product direction
 
-Status: draft, 2026-12-02. User-confirmed direction is distinguished below from proposed defaults. This is a specification, not a description of a working service.
+Status: draft, 2026-12-02. User-confirmed direction is distinguished below from proposed defaults. This is a specification, not a description of a working service. The minimum path is deliberately simple: configure sources, poll GitHub releases and CurseForge files, remember seen IDs, and post new releases. Use conservative link matching where clear; otherwise send separate posts. Do not make discovery, exhaustive matching, grouping, or AI a prerequisite for the basic bot.
 
 ## Purpose
 
