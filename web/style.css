@@ -102,15 +102,6 @@ header p,.panel-heading p {
   color:#74837b;
   margin:0
 }
-.mock-badge {
-  background:#e2f2e7;
-  border:1px solid #cfe7d7;
-  border-radius:99px;
-  color:#37664b;
-  padding:7px 12px;
-  font-size:12px;
-  font-weight:600
-}
 .notice {
   display:flex;
   gap:14px;
