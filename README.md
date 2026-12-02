@@ -23,6 +23,18 @@ npm run baseline:mock -- example/project --db path/to/state.db --fixture fixture
 
 Fixtures use decimal strings for repository and release IDs so that values above JavaScript's safe integer range are not rounded. Each page contains releases and a 1-based `next` page, or `null` for the final page. The baseline and seen IDs are committed only after all pages pass validation. Add `--include-prereleases` to include prereleases. The SQLite schema is compatible with the earlier Python baseline; existing announcement jobs and delivery states are preserved. Back up your database before migrating it.
 
+## Mock announcement delivery
+
+After creating the example baseline above, discover newer fixture releases and write simulated Discord messages to a local SQLite outbox:
+
+```sh
+npm run announce:mock -- example/project --db path/to/state.db --fixture fixtures/github-new-example.json --channel 123 --outbox path/to/outbox.db
+```
+
+No provider is contacted. `--result failed`, `rate`, `unknown`, or `crash` simulates rejection, a one-minute rate limit, a sent-but-uncertain result, or an interruption. The outbox holds simulated messages and disabled allowed mentions; jobs and delivery states remain in the state database. Definitive failures can be retried with `--retry-failed`. For an uncertain/inflight job, stop other workers and inspect the outbox before using `--resolve RELEASE_ID --delivered MESSAGE_ID --workers-stopped`, or after confirming no delivery, `--resolve RELEASE_ID --retry-uncertain --workers-stopped --confirm-not-delivered`. These confirmations are operator assertions; a mistake can duplicate a message. Repeated scans use the same local fixture and preserve the original baseline.
+
+Long release notes retain recognized warning lines and sections when feasible; recognition is heuristic and an omission is reported with the original link. This is a mocked delivery slice, not a working Discord integration.
+
 ## Legacy Python implementation
 
 The following Python commands are historical and contact real provider APIs. The current mocked-only development direction does **not** use or run them; they remain temporarily as a reference until the TypeScript replacement covers their behavior.

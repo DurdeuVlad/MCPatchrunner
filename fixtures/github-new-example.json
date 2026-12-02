@@ -1,0 +1,12 @@
+{
+  "repository": "example/project",
+  "id": "12345",
+  "public": true,
+  "pages": [{
+    "next": null,
+    "releases": [
+      {"id":"67890","draft":false,"prerelease":false,"published_at":"2026-01-01T00:00:00Z"},
+      {"id":"67891","draft":false,"prerelease":false,"published_at":"2026-01-02T00:00:00Z","name":"Example 2","tag_name":"v2","html_url":"https://github.com/example/project/releases/tag/v2","body":"Example release notes."}
+    ]
+  }]
+}
