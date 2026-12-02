@@ -72,26 +72,19 @@ def initialize(db_path):
         db.execute("CREATE TABLE IF NOT EXISTS seen_releases (repository TEXT NOT NULL REFERENCES sources(repository), release_id INTEGER NOT NULL, PRIMARY KEY (repository, release_id))")
 
 
-def create_baseline(repo, db_path, include_prereleases=False):
+def fetch_releases(repo, include_prereleases=False, expected_id=None):
+    """Fetch every eligible release only after verifying public repository identity."""
     repo = validate_repo(repo)
-    if not isinstance(include_prereleases, bool):
-        raise BaselineError("Prerelease setting must be boolean")
-    initialize(db_path)
-    with sqlite3.connect(db_path) as db:
-        row = db.execute("SELECT include_prereleases FROM sources WHERE repository = ?", (repo,)).fetchone()
-        if row is not None:
-            if bool(row[0]) != include_prereleases:
-                raise BaselineError("Repository is already baselined with a different prerelease setting")
-            return False, db.execute("SELECT COUNT(*) FROM seen_releases WHERE repository = ?", (repo,)).fetchone()[0]
-
     metadata, _ = get_json(f"https://api.github.com/repos/{repo}")
     if (not isinstance(metadata, dict) or metadata.get("private") is not False
             or not isinstance(metadata.get("id"), int) or isinstance(metadata["id"], bool) or metadata["id"] <= 0
             or not isinstance(metadata.get("full_name"), str) or metadata["full_name"].lower() != repo):
         raise BaselineError("Repository is inaccessible, non-public, or has invalid metadata")
     repo_id = metadata["id"]
+    if expected_id is not None and repo_id != expected_id:
+        raise BaselineError("Repository identity changed")
     url = f"https://api.github.com/repos/{repo}/releases?per_page=100"
-    visited, seen_ids = set(), set()
+    visited, eligible = set(), []
     page = 1
     while url:
         if url in visited:
@@ -108,12 +101,30 @@ def create_baseline(repo, db_path, include_prereleases=False):
                 if not isinstance(release.get("published_at"), str) or not release["published_at"]:
                     raise BaselineError("Published release is missing a publication date")
                 if include_prereleases or not release["prerelease"]:
-                    seen_ids.add(release["id"])
+                    eligible.append(release)
         try:
             url = next_page(link, repo, repo_id, page + 1)
             page += 1
         except ValueError as exc:
             raise BaselineError("Invalid pagination URL") from exc
+
+    return repo_id, eligible
+
+
+def create_baseline(repo, db_path, include_prereleases=False):
+    repo = validate_repo(repo)
+    if not isinstance(include_prereleases, bool):
+        raise BaselineError("Prerelease setting must be boolean")
+    initialize(db_path)
+    with sqlite3.connect(db_path) as db:
+        row = db.execute("SELECT include_prereleases FROM sources WHERE repository = ?", (repo,)).fetchone()
+        if row is not None:
+            if bool(row[0]) != include_prereleases:
+                raise BaselineError("Repository is already baselined with a different prerelease setting")
+            return False, db.execute("SELECT COUNT(*) FROM seen_releases WHERE repository = ?", (repo,)).fetchone()[0]
+
+    repo_id, releases = fetch_releases(repo, include_prereleases)
+    seen_ids = {release["id"] for release in releases}
 
     with sqlite3.connect(db_path) as db:
         db.execute("PRAGMA foreign_keys = ON")
