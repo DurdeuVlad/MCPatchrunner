@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { importVerifiedList } from './enroll.js';
+import { describeSettings, setAiSettings, setProjectOverride } from './ai-settings.js';
+import type { SourceRef } from './sources.js';
 import { addSource, checkSource, exportSources, getSource, listSources, pauseSource, resumeSource, retryFailedSource, sourceStatus, type SourceSpec } from './sources.js';
 
 const help = `MCPatchrunner mock admin CLI (offline fixtures only; no provider is contacted, no secrets are read or printed)
@@ -20,6 +22,10 @@ Usage: admin COMMAND --db PATH [options]
   import  --list FILE --channel ID --fixtures DIR [--dry-run]
           Enrolls only entries with verified ownership, license and evidence; opted-out (enroll: false) entries are skipped; each source is baselined first.
           Fixture files: github_<owner>__<repo>.json, curseforge_<projectId>.json.
+  ai-show / ai-set [--mode basic|ai] [--luna-model M --luna-env NAME] [--terra-model M --terra-env NAME] [--instructions TEXT]
+          Default is basic. --*-env names the environment variable that holds the key; keys are never stored or printed.
+          Hosted AI receives selected release evidence and your instructions.
+  ai-override --provider P --id ID [--mode M] [--instructions TEXT] | --clear   Per-project override.
   retry-failed --provider P --id ID
           Requeues definitively failed jobs only. Ambiguous sends are NOT retried; they are reported for manual review.
 P is github (ID is OWNER/REPO) or curseforge (ID is the numeric project ID).
@@ -27,8 +33,8 @@ Exit codes: 0 success, 1 failure, 2 usage error.
 Example: admin add --db state.db --provider github --id owner/repo --name Repo --channel 123 --fixture fixtures/github.json`;
 
 class Usage extends Error {}
-const valued = ['--list', '--fixtures', '--db', '--provider', '--id', '--name', '--channel', '--fixture', '--types', '--loader', '--game-version'];
-const flags = ['--include-prereleases', '--catch-up', '--confirm-burst', '--dry-run'];
+const valued = ['--mode', '--luna-model', '--luna-env', '--terra-model', '--terra-env', '--instructions', '--list', '--fixtures', '--db', '--provider', '--id', '--name', '--channel', '--fixture', '--types', '--loader', '--game-version'];
+const flags = ['--include-prereleases', '--catch-up', '--confirm-burst', '--dry-run', '--clear'];
 function parse(args: string[]): { values: Record<string, string>; on: Set<string> } {
   const values: Record<string, string> = {}, on = new Set<string>();
   for (let i = 0; i < args.length; i++) {
@@ -40,7 +46,7 @@ function parse(args: string[]): { values: Record<string, string>; on: Set<string
   return { values, on };
 }
 const need = (values: Record<string, string>, ...keys: string[]) => { for (const k of keys) if (!values[k]) throw new Usage(`Missing ${k}`); };
-function ref(values: Record<string, string>) {
+function ref(values: Record<string, string>): SourceRef {
   need(values, '--provider', '--id');
   if (values['--provider'] === 'github') return { provider: 'github', source: values['--id']! };
   if (values['--provider'] === 'curseforge') return { provider: 'curseforge', projectId: values['--id']! };
@@ -95,6 +101,19 @@ function run(argv: string[]): void {
       for (const r of results) console.log(`${r.status}: ${r.name}${r.reasons.length ? ` (${r.reasons.join('; ')})` : ''}`);
       if (results.some(r => r.status === 'failed' || r.status === 'rejected')) process.exitCode = 1;
       break;
+    }
+    case 'ai-show': only(); print(describeSettings(db)); break;
+    case 'ai-set': {
+      only(); const patch: Record<string, unknown> = {};
+      if (values['--mode']) patch.mode = values['--mode'];
+      for (const name of ['luna', 'terra']) { const model = values[`--${name}-model`], env = values[`--${name}-env`]; if (model || env) { if (!model || !env) throw new Usage(`--${name}-model and --${name}-env go together`); patch[name] = { model, credentialEnv: env }; } }
+      if (values['--instructions'] !== undefined) patch.instructions = values['--instructions'];
+      if (!Object.keys(patch).length) throw new Usage('Nothing to change'); setAiSettings(db, patch); print(describeSettings(db)); break;
+    }
+    case 'ai-override': {
+      only('--clear'); const r = ref(values);
+      if (on.has('--clear')) { if (values['--mode'] || values['--instructions'] !== undefined) throw new Usage('--clear cannot be combined with changes'); setProjectOverride(db, r, null); console.log('Override cleared.'); break; }
+      setProjectOverride(db, r, { ...(values['--mode'] ? { mode: values['--mode'] } : {}), ...(values['--instructions'] !== undefined ? { instructions: values['--instructions'] } : {}) }); console.log('Override saved.'); break;
     }
     case 'retry-failed': {
       only(); const ambiguous = retryFailedSource(db, ref(values));
