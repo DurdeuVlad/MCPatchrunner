@@ -4,7 +4,8 @@ import { ensureSettings, settingsSnapshot } from './config.js';
 
 type Job = { release_id: bigint; channel: string; content: string; state: string; retry_at: number };
 export type Outcome = { state: 'sent'; messageId: string } | { state: 'queued'; retryAt: number } | { state: 'failed' | 'ambiguous'; reason: string };
-export type Sink = ((message: { channel: string; content: string; allowedMentions: { parse: never[] } }) => Outcome) & { outboxId: string };
+export type Message = { channel: string; content: string; allowedMentions: { parse: never[] } };
+export type Sink = ((message: Message) => Outcome) & { outboxId: string; edit?: (messageId: string, message: Message) => Outcome };
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const idPattern = /^[1-9][0-9]{0,19}$/;
 export function setup(db: DatabaseSync) {

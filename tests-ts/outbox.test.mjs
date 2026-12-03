@@ -82,3 +82,14 @@ test('identityless sink is rejected before claim or send',t=>{
  let called=false;assert.throws(()=>ghDeliver(db,'owner/repo',()=>{called=true;return {state:'sent',messageId:'1'};}),/durable outbox identity/);
  assert.equal(called,false);assert.equal(inspectBinding(db,'github','owner/repo','2'),null);const d=new DatabaseSync(db);assert.equal(d.prepare('SELECT state FROM announcements WHERE release_id=2').get().state,'queued');d.close();
 });
+
+test('mock edits preserve identity across restart and invalid or failed edits write nothing',t=>{
+ const {dir}=fixture(t),path=join(dir,'edit.db');let box=openOutbox(path);
+ const msg={channel:'123',content:'before',allowedMentions:{parse:[]}};const sent=box.sink(msg);assert.equal(sent.state,'sent');
+ const edited={...msg,content:'after'};assert.deepEqual(box.sink.edit(sent.messageId,edited),{state:'sent',messageId:sent.messageId});
+ assert.throws(()=>box.sink.edit('0',edited),/Invalid mock message ID/);assert.throws(()=>box.sink.edit(sent.messageId,{...edited,channel:'124'}),/missing or ambiguous/);
+ assert.throws(()=>box.sink.edit(sent.messageId,{...edited,content:''}),/Invalid mock message/);box.close();
+ box=openOutbox(path);const read=new DatabaseSync(path);assert.equal(read.prepare('SELECT COUNT(*) AS n FROM messages').get().n,1);assert.equal(read.prepare('SELECT content FROM messages WHERE id=?').get(sent.messageId).content,'after');read.close();
+ assert.deepEqual(box.sink.edit(sent.messageId,{...edited,content:'restart'}),{state:'sent',messageId:sent.messageId});box.close();
+ const failed=openOutbox(join(dir,'failed.db'),'failed');const first=failed.sink(msg);assert.equal(first.state,'failed');const empty=new DatabaseSync(join(dir,'failed.db'));assert.equal(empty.prepare('SELECT COUNT(*) AS n FROM messages').get().n,0);empty.close();failed.close();
+});
