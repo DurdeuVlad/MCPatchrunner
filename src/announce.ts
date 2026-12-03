@@ -1,11 +1,12 @@
 import { DatabaseSync } from 'node:sqlite';
 import { BaselineError, positiveId, record, repositoryName, scanFixture } from './baseline.js';
+import { ensureSettings, settingsSnapshot } from './config.js';
 
 type Job = { release_id: bigint; channel: string; content: string; state: string; retry_at: number };
 export type Outcome = { state: 'sent'; messageId: string } | { state: 'queued'; retryAt: number } | { state: 'failed' | 'ambiguous'; reason: string };
 export type Sink = (message: { channel: string; content: string; allowedMentions: { parse: never[] } }) => Outcome;
 const idPattern = /^[1-9][0-9]{0,19}$/;
-function setup(db: DatabaseSync) {
+export function setup(db: DatabaseSync) {
   db.exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS destinations (repository TEXT PRIMARY KEY REFERENCES sources(repository), channel TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS announcements (repository TEXT NOT NULL REFERENCES sources(repository), release_id INTEGER NOT NULL,
@@ -13,19 +14,11 @@ function setup(db: DatabaseSync) {
       state TEXT NOT NULL CHECK(state IN ('queued','inflight','sent','ambiguous','failed')),
       message_id TEXT, reason TEXT, retry_at REAL NOT NULL DEFAULT 0, PRIMARY KEY(repository,release_id));`);
 }
-function transaction<T>(db: DatabaseSync, run: () => T): T {
+export function transaction<T>(db: DatabaseSync, run: () => T): T {
   db.exec('BEGIN IMMEDIATE');
   try { const result = run(); db.exec('COMMIT'); return result; } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
-function text(repo: string, raw: Record<string, unknown>): { published: string; content: string } {
-  const { tag_name: tag, html_url: link, published_at: stamp, body } = raw;
-  if (typeof tag !== 'string' || !tag.trim() || typeof link !== 'string' || typeof stamp !== 'string' || (body != null && typeof body !== 'string')) throw new BaselineError('Invalid release details');
-  let parsed: URL;
-  try { parsed = new URL(link); } catch { throw new BaselineError('Invalid release link'); }
-  const prefix = `/${repo}/releases/tag/`;
-  let decoded: string;
-  try { decoded = decodeURIComponent(parsed.pathname.slice(prefix.length)); } catch { throw new BaselineError('Invalid release link'); }
-  if (parsed.protocol !== 'https:' || parsed.host !== 'github.com' || parsed.username || parsed.password || !parsed.pathname.toLowerCase().startsWith(prefix) || decoded !== tag || parsed.search || parsed.hash) throw new BaselineError('Invalid release link');
+export function publicationDate(stamp: string): Date {
   const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.exec(stamp);
   if (!parts) throw new BaselineError('Invalid publication date');
   const [, y, mo, d, h, mi, sec, zone] = parts;
@@ -35,9 +28,21 @@ function text(repo: string, raw: Record<string, unknown>): { published: string; 
   if (month < 1 || month > 12 || day < 1 || day > days[month - 1]! || Number(h) > 23 || Number(mi) > 59 || Number(sec) > 59 || (zone !== 'Z' && (Number(zone!.slice(1, 3)) > 23 || Number(zone!.slice(4, 6)) > 59))) throw new BaselineError('Invalid publication date');
   const date = new Date(stamp);
   if (Number.isNaN(date.valueOf())) throw new BaselineError('Invalid publication date');
+  return date;
+}
+export function text(repo: string, raw: Record<string, unknown>, displayName = repo): { published: string; content: string } {
+  const { tag_name: tag, html_url: link, published_at: stamp, body } = raw;
+  if (typeof tag !== 'string' || !tag.trim() || typeof link !== 'string' || typeof stamp !== 'string' || (body != null && typeof body !== 'string')) throw new BaselineError('Invalid release details');
+  let parsed: URL;
+  try { parsed = new URL(link); } catch { throw new BaselineError('Invalid release link'); }
+  const prefix = `/${repo}/releases/tag/`;
+  let decoded: string;
+  try { decoded = decodeURIComponent(parsed.pathname.slice(prefix.length)); } catch { throw new BaselineError('Invalid release link'); }
+  if (parsed.protocol !== 'https:' || parsed.host !== 'github.com' || parsed.username || parsed.password || !parsed.pathname.toLowerCase().startsWith(prefix) || decoded !== tag || parsed.search || parsed.hash) throw new BaselineError('Invalid release link');
+  const date = publicationDate(stamp);
   const title = raw.name == null || raw.name === '' ? tag : raw.name;
   if (typeof title !== 'string') throw new BaselineError('Invalid release title');
-  const heading = `${repo} — ${title.slice(0, 150)} (${tag.slice(0, 150)})\n`, suffix = `\nFull release: ${link}`;
+  const heading = `${displayName} — ${title.slice(0, 150)} (${tag.slice(0, 150)})\n`, suffix = `\nFull release: ${link}`;
   if (heading.length + suffix.length > 1850) throw new BaselineError('Release link or title is too long');
   let notes = typeof body === 'string' && body.trim() ? body.trim() : 'No release notes were provided.';
   const limit = 2000 - heading.length - suffix.length;
@@ -67,6 +72,8 @@ export function enqueue(path: string, inputRepo: string, channel: string, fixtur
     const sourceQuery = db.prepare('SELECT github_id,include_prereleases FROM sources WHERE repository=?'); sourceQuery.setReadBigInts(true);
     const source = sourceQuery.get(repo);
     if (!source) throw new BaselineError('Repository must be baselined first');
+    const initial = transaction(db, () => { ensureSettings(db, repo, channel); return settingsSnapshot(db, repo); });
+    if (!initial.enabled) throw new BaselineError('Source is paused');
     const scan = scanFixture(repo, fixture, source.include_prereleases === 1n);
     if (scan.id !== source.github_id) throw new BaselineError('Repository identity changed');
     const eligible = new Set(scan.releases), items = new Map<bigint, Record<string, unknown>>();
@@ -78,13 +85,15 @@ export function enqueue(path: string, inputRepo: string, channel: string, fixtur
       items.set(id, item);
     }
     return transaction(db, () => {
+      const current = settingsSnapshot(db, repo);
+      if (!current.enabled || current.version !== initial.version) throw new BaselineError('Source state changed during scan; retry');
       const destination = db.prepare('SELECT channel FROM destinations WHERE repository=?').get(repo);
       if (destination && destination.channel !== channel) throw new BaselineError('Repository has a different destination');
       db.prepare('INSERT OR IGNORE INTO destinations VALUES (?,?)').run(repo, channel);
       let added = 0;
       for (const [id, item] of items) {
         if (db.prepare('SELECT 1 FROM seen_releases WHERE repository=? AND release_id=?').get(repo, id)) continue;
-        const rendered = text(repo, item);
+        const rendered = text(repo, item, current.displayName);
         db.prepare('INSERT INTO seen_releases VALUES (?,?)').run(repo, id);
         db.prepare("INSERT INTO announcements(repository,release_id,published,content,channel,state) VALUES (?,?,?,?,?,'queued')").run(repo, id, rendered.published, rendered.content, channel); added++;
       }
@@ -98,6 +107,11 @@ export function deliver(path: string, inputRepo: string, sink: Sink, now = Date.
     setup(db);
     while (true) {
       const job = transaction(db, () => {
+        const destination = db.prepare('SELECT channel FROM destinations WHERE repository=?').get(repo);
+        if (typeof destination?.channel !== 'string') throw new BaselineError('Source is unconfigured');
+        ensureSettings(db, repo, destination.channel);
+        const settings = settingsSnapshot(db, repo);
+        if (!settings.enabled) return { state: 'paused' };
         const query = db.prepare("SELECT release_id,channel,content,state,retry_at FROM announcements WHERE repository=? AND state != 'sent' ORDER BY published,release_id LIMIT 1");
         query.setReadBigInts(true); const row = query.get(repo) as Job | undefined;
         if (!row || row.state !== 'queued' || row.retry_at > now) return row;
@@ -105,7 +119,7 @@ export function deliver(path: string, inputRepo: string, sink: Sink, now = Date.
         return { ...row, state: 'claimed' };
       });
       if (!job) return 'complete';
-      if (job.state !== 'claimed') return `held: ${job.state}`;
+      if (job.state !== 'claimed' || !('release_id' in job)) return `held: ${job.state}`;
       let outcome: Outcome;
       try { outcome = sink({ channel: job.channel, content: job.content, allowedMentions: { parse: [] } }); }
       catch { return 'held: inflight'; }
