@@ -1,8 +1,10 @@
 /** Synthetic local fixtures only; this is not a CurseForge API contract. */
 import { DatabaseSync } from 'node:sqlite';
+import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
 import { positiveId, record } from './baseline.js';
 import { channelId, ConfigError, displayName } from './config.js';
 import { transaction, publicationDate, deliverShared, resolveShared, retryFailedShared, type Sink } from './announce.js';
+import { captureEvidence, evidenceSchema, type FileEvidence } from './file-evidence.js';
 
 export type Filters = { types: ('release' | 'beta' | 'alpha')[]; loader?: string; gameVersion?: string };
 export type Source = { projectId: string; displayName: string; channel: string; filters: Filters; enabled: boolean };
@@ -28,6 +30,7 @@ function schema(db: DatabaseSync): void {
       published TEXT NOT NULL, content TEXT NOT NULL, channel TEXT NOT NULL,
       state TEXT NOT NULL CHECK(state IN ('queued','inflight','sent','ambiguous','failed')),
       message_id TEXT, reason TEXT, retry_at REAL NOT NULL DEFAULT 0, PRIMARY KEY(project_id,file_id));`);
+  evidenceSchema(db);
 }
 
 /** Contiguous pages and explicit availability are mock conventions, not provider fields. */
@@ -96,16 +99,45 @@ export function scanActive(path: string, id: string, readFixture: () => unknown)
     return result.files.filter(file => !seen.get(project, file));
   }); } finally { db.close(); }
 }
+const MAX_NOTES_CHARACTERS = Math.floor(65536 / 3);
+function boundedNotes(html: string): { html: string; truncated: boolean } {
+  return html.length <= MAX_NOTES_CHARACTERS ? { html, truncated: false } : { html: html.slice(0, MAX_NOTES_CHARACTERS), truncated: true };
+}
+/** Convert a bounded fragment once; malformed HTML is inert data and parser failure means no notes. */
+function htmlText(input: string): string {
+  const { html, truncated } = boundedNotes(input);
+  let tree: DefaultTreeAdapterTypes.Node;
+  try { tree = parseFragment(html); } catch { return 'Release notes could not be parsed safely; read the full file.'; }
+  type Work = { node: DefaultTreeAdapterTypes.Node } | { close: string };
+  const pending: Work[] = [{ node: tree }], output: string[] = [];
+  while (pending.length) {
+    const work = pending.pop()!;
+    if ('close' in work) { if (/^(p|li|h[1-6])$/.test(work.close)) output.push('\n'); continue; }
+    const node = work.node;
+    if ('value' in node) { output.push(node.value); continue; }
+    const tag = 'tagName' in node ? node.tagName : '';
+    if (['script', 'style', 'template'].includes(tag)) continue;
+    if (/^h[1-6]$/.test(tag)) output.push('\n## ');
+    else if (tag === 'li') output.push('\n- ');
+    else if (tag === 'br') output.push('\n');
+    if ('childNodes' in node) {
+      if (tag) pending.push({ close: tag });
+      for (let i = node.childNodes.length - 1; i >= 0; i--) pending.push({ node: node.childNodes[i]! });
+    }
+  }
+  const text = output.join('').replace(/\n{3,}/g, '\n\n').trim();
+  return truncated ? `${text}\nRelease notes were truncated before parsing; read the full file.` : text;
+}
 /** Render synthetic fields as inert plain text; never request a source link. */
 function render(project: string, file: Record<string, unknown>, source: Source): { published: string; content: string } {
   const id = positiveId(file.id).toString();
   if (typeof file.name !== 'string' || !file.name.trim() || typeof file.url !== 'string' || typeof file.publishedAt !== 'string' || (file.notes != null && typeof file.notes !== 'string')) throw new ConfigError('Invalid mock file details');
   let url: URL; try { url = new URL(file.url); } catch { throw new ConfigError('Invalid mock file link'); }
-  if (url.protocol !== 'https:' || url.host !== 'www.curseforge.com' || url.username || url.password || url.search || url.hash || url.pathname !== `/projects/${project}/files/${id}`) throw new ConfigError('Invalid mock file link');
+  if (file.url !== url.href || url.protocol !== 'https:' || url.host !== 'www.curseforge.com' || url.username || url.password || url.search || url.hash || url.pathname !== `/projects/${project}/files/${id}`) throw new ConfigError('Invalid mock file link');
   const date = publicationDate(file.publishedAt);
   const heading = `${source.displayName} — ${file.name.slice(0, 150)}\n`, suffix = `\nFull file: ${file.url}`;
   if (heading.length + suffix.length > 1850) throw new ConfigError('Mock file link or name is too long');
-  let notes = typeof file.notes === 'string' ? file.notes.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '').replace(/<(script|style)\b[^>]*>[\s\S]*$/gi, '').replace(/<\s*h[1-6]\b[^>]*>/gi, '\n## ').replace(/<\s*br\s*\/?\s*>/gi, '\n').replace(/<\/\s*(p|li|h[1-6])\s*>/gi, '\n').replace(/<[^>]*>/g, '').replace(/&(?:lt|gt|amp|quot|#39);/g, match => ({'&lt;':'<','&gt;':'>','&amp;':'&','&quot;':'"','&#39;':"'"}[match]!)).trim() : '';
+  let notes = typeof file.notes === 'string' ? htmlText(file.notes) : '';
   if (!notes) notes = 'No release notes were provided.';
   const limit = 2000 - heading.length - suffix.length;
   if (notes.length > limit) {
@@ -137,7 +169,7 @@ function items(project: string, fixture: unknown, filters: Filters): Map<bigint,
   return items;
 }
 function store(db: DatabaseSync, id: string, source: Source, files: Map<bigint, Record<string, unknown>>, cutoff?: number, now?: number, confirm = false): number {
-  const pending: { id: bigint; rendered: { published: string; content: string } | null }[] = [];
+  const pending: { id: bigint; rendered: { published: string; content: string } | null; evidence: FileEvidence | null }[] = [];
   for (const [fileId, file] of files) {
     if (db.prepare('SELECT 1 FROM cf_seen_files WHERE project_id=? AND file_id=?').get(id, fileId)) continue;
     let rendered: { published: string; content: string } | null = null;
@@ -147,14 +179,19 @@ function store(db: DatabaseSync, id: string, source: Source, files: Map<bigint, 
       if (now !== undefined && date > now) throw new ConfigError('Mock file publication time is in the future');
       if (date >= cutoff) rendered = render(id, file, source);
     } else rendered = render(id, file, source);
-    pending.push({ id: fileId, rendered });
+    const evidence = rendered ? captureEvidence(id, fileId, file.url as string, file.notes, file.githubLinks) : null;
+    pending.push({ id: fileId, rendered, evidence });
   }
   const queued = Number(db.prepare("SELECT COUNT(*) AS n FROM cf_announcements WHERE project_id=? AND state='queued'").get(id)!.n);
   const count = pending.filter(x => x.rendered !== null).length;
   if (now !== undefined && queued + count > 5 && !confirm) throw new ConfigError(`Resume would release ${queued + count} queued announcements; confirm burst`);
   const seen = db.prepare('INSERT INTO cf_seen_files VALUES (?,?)');
   const job = db.prepare("INSERT INTO cf_announcements(project_id,file_id,published,content,channel,state) VALUES (?,?,?,?,?,'queued')");
-  for (const item of pending) { seen.run(id,item.id); if (item.rendered) job.run(id,item.id,item.rendered.published,item.rendered.content,source.channel); }
+  const evidence = db.prepare('INSERT INTO cf_file_evidence VALUES (?,?,?,?,?,?)');
+  for (const item of pending) { seen.run(id,item.id); if (item.rendered && item.evidence) {
+    job.run(id,item.id,item.rendered.published,item.rendered.content,source.channel);
+    evidence.run(id,item.id,item.evidence.sourceUrl,JSON.stringify(item.evidence.links),item.evidence.status,item.evidence.provenance);
+  } }
   return count;
 }
 export function enqueue(path: string, id: string, readFixture: () => unknown): number {
