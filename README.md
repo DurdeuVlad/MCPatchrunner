@@ -111,7 +111,7 @@ Uncertain or interrupted sends remain held for review; the service's scoped reso
 
 ## Mock cross-platform associations
 
-The TypeScript `src/associations.ts` service explicitly pairs configured GitHub and synthetic CurseForge sources only when their destinations match. `pair` records the source pair; `associate` validates complete local fixtures and records either an owner-supplied release ID or an exact link in a file's synthetic `githubLinks` array. Multiple files can refer to one release; each file can have only one association. Ambiguous or conflicting evidence is rejected. IDs and evidence persist across restart.
+The TypeScript `src/associations.ts` service explicitly pairs configured GitHub and synthetic CurseForge sources only when their destinations match. `pair` records the source pair; `associate` validates complete local fixtures and records an owner-supplied release ID, an exact canonical link in a file's synthetic `githubLinks` array, or one previously persisted unique captured link when `associate` is explicitly called with captured evidence. Multiple files can refer to one release; each file can have only one association. Ambiguous or conflicting evidence is rejected. IDs and evidence persist across restart.
 
 This slice only records associations. It does not merge posts, suppress separate announcements, read links from raw changelogs, or edit the mock outbox. Fixture fields do not describe the real CurseForge API; no links are requested.
 
@@ -121,4 +121,4 @@ Each local mock outbox receives a persistent UUID, which is stored with a claime
 
 Copying an outbox also copies its UUID. Do not use divergent copies concurrently; they cannot be distinguished and must be reconciled before further use. These are local mock records, not real Discord receipts.
 
-Synthetic CurseForge file announcements retain bounded raw-link evidence alongside newly queued jobs. The evidence inspector reports `none`, `unique`, `ambiguous`, or `invalid`; missing legacy evidence is unknown. Links are inert and never fetched. Captured links are candidates only: they do not automatically associate releases or edit messages.
+Synthetic CurseForge file announcements retain bounded raw-link evidence alongside newly queued jobs. The evidence inspector reports `none`, `unique`, `ambiguous`, or `invalid`; missing legacy evidence is unknown. Links are inert and never fetched. Captured links are never fetched and do not automatically associate releases. They may be consumed only through the explicit conservative association operation after validation; malformed, missing, ambiguous, or non-matching evidence is rejected. Association still does not edit or merge messages. Percent-encoding is compared conservatively rather than treated as a full URL-equivalence algorithm.

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, test } from 'node:test';
 import { add as addGithub } from '../dist/config.js';
-import { add as addCurseForge } from '../dist/curseforge.js';
+import { add as addCurseForge, enqueue } from '../dist/curseforge.js';
 import { pair, associate } from '../dist/associations.js';
 
 const dirs = [];
@@ -15,6 +15,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 const url = tag => `https://github.com/owner/repo/releases/tag/${tag}`;
 const release = (id, tag) => ({ id: String(id), draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z', tag_name: tag, html_url: url(tag) });
 const file = (id, links = [url('v1')], more = {}) => ({ id: String(id), available: true, type: 'release', githubLinks: links, ...more });
+const announced = (id, notes) => ({ id: String(id), available: true, type: 'release', name: `File ${id}`, url: `https://www.curseforge.com/projects/42/files/${id}`, publishedAt: '2026-12-01T00:00:00Z', notes });
 const gh = (...releases) => ({ repository: 'Owner/Repo', id: '9007199254740993', public: true, pages: [{ next: null, releases }] });
 const cf = (...files) => ({ projectId: '42', public: true, pages: [{ next: null, files }] });
 const filters = { types: ['release'] };
@@ -78,6 +79,62 @@ test('incomplete fixtures, changed configuration and failed writes leave associa
   const db = new DatabaseSync(path); db.prepare('UPDATE cf_sources SET channel=? WHERE project_id=?').run('123', '42');
   db.exec("CREATE TRIGGER reject_association BEFORE INSERT ON release_associations BEGIN SELECT RAISE(ABORT, 'failure'); END"); db.close();
   assert.throws(() => associate(path, 'owner/repo', '42', '2', ghData, cfData, { kind: 'link' }));
+  assert.equal(associations(path).length, 0);
+});
+
+test('unique captured evidence associates exactly while unknown or ambiguous evidence refuses', () => {
+  const path = dbPath(), bigRelease = '9007199254740995', bigFile = '9007199254740996';
+  const github = () => gh(release(bigRelease, 'v1'), release(4, 'v1-fabric'));
+  const target = announced(bigFile, `<a href="https://github.com/Owner/Repo/releases/tag/v1">source</a>`);
+  addGithub(path, 'owner/repo', 'GitHub', '123', false, github);
+  addCurseForge(path, '42', 'CurseForge', '123', filters, () => cf());
+  pair(path, 'owner/repo', '42');
+  enqueue(path, '42', () => cf(target));
+  const targetEmpty = announced(bigFile, '');
+  associate(path, 'owner/repo', '42', bigFile, github, () => cf(targetEmpty), { kind: 'captured' });
+  associate(path, 'owner/repo', '42', bigFile, github, () => cf(targetEmpty), { kind: 'captured' });
+  const rows = associations(path); assert.equal(rows.length, 1);
+  assert.equal(rows[0].release_id, 9007199254740995n); assert.equal(rows[0].file_id, 9007199254740996n);
+  assert.equal(rows[0].evidence_kind, 'link'); assert.equal(rows[0].evidence_url, url('v1'));
+
+  const plain = announced(3, '<p>no source link</p>'), ambiguous = announced(4, `<a href="${url('v1')}">a</a><a href="${url('v1-fabric')}">b</a>`), legacy = announced(5, '');
+  enqueue(path, '42', () => cf(target, plain, ambiguous));
+  assert.throws(() => associate(path, 'owner/repo', '42', '3', github, () => cf(target, plain, ambiguous, legacy), { kind: 'captured' }), /not unique/);
+  assert.throws(() => associate(path, 'owner/repo', '42', '4', github, () => cf(target, plain, ambiguous, legacy), { kind: 'captured' }), /not unique/);
+  assert.throws(() => associate(path, 'owner/repo', '42', '5', github, () => cf(target, plain, ambiguous, legacy), { kind: 'captured' }), /missing|not unique/);
+  assert.equal(associations(path).length, 1);
+});
+
+test('direct synthetic links use canonical owner and repository casing consistently', () => {
+  const path = dbPath(), mixed = 'https://github.com/Owner/Repo/releases/tag/v1', item = release(3, 'v1');
+  item.html_url = mixed;
+  addGithub(path, 'owner/repo', 'GitHub', '123', false, () => gh(item));
+  addCurseForge(path, '42', 'CurseForge', '123', filters, () => cf(file(2, [mixed])));
+  pair(path, 'owner/repo', '42');
+  associate(path, 'owner/repo', '42', '2', () => gh(item), () => cf(file(2, [mixed])), { kind: 'link' });
+  assert.equal(associations(path).length, 1);
+});
+
+test('corrupt captured evidence is never consumed and cannot be repaired by fixture notes', () => {
+  const path = dbPath(), target = announced(2, `<a href="${url('v1')}">source</a>`), single = () => gh(release(3, 'v1'));
+  addGithub(path, 'owner/repo', 'GitHub', '123', false, single); addCurseForge(path, '42', 'CurseForge', '123', filters, () => cf());
+  pair(path, 'owner/repo', '42'); enqueue(path, '42', () => cf(target));
+  const db = new DatabaseSync(path); db.prepare("UPDATE cf_file_evidence SET source_url='https://www.curseforge.com/projects/42/files/999' WHERE project_id='42' AND file_id=2").run(); db.close();
+  assert.throws(() => associate(path, 'owner/repo', '42', '2', single, () => cf(target), { kind: 'captured' }), /Stored mock evidence is invalid|Invalid mock file link/);
+  assert.equal(associations(path).length, 0);
+});
+
+test('duplicate captured matches and failed writes leave captured associations unchanged', () => {
+  const path = dbPath(), target = announced(2, `<a href="${url('v1')}">source</a>`);
+  const duplicated = () => gh(release(3, 'v1'), release(4, 'v1'));
+  addGithub(path, 'owner/repo', 'GitHub', '123', false, duplicated);
+  addCurseForge(path, '42', 'CurseForge', '123', filters, () => cf());
+  pair(path, 'owner/repo', '42'); enqueue(path, '42', () => cf(target));
+  assert.throws(() => associate(path, 'owner/repo', '42', '2', duplicated, () => cf(target), { kind: 'captured' }), /missing or ambiguous/);
+
+  const single = () => gh(release(3, 'v1'));
+  const db = new DatabaseSync(path); db.exec("CREATE TRIGGER reject_captured BEFORE INSERT ON release_associations BEGIN SELECT RAISE(ABORT, 'failure'); END"); db.close();
+  assert.throws(() => associate(path, 'owner/repo', '42', '2', single, () => cf(target), { kind: 'captured' }));
   assert.equal(associations(path).length, 0);
 });
 
