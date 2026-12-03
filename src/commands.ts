@@ -1,13 +1,16 @@
 /** Transport-agnostic router for Discord application-command interactions (documented payload shape). No network, token or gateway code lives here;
  *  every response is ephemeral with mentions disabled, and every command is authorized server-side from the interaction's own permission data. */
 import { BaselineError } from './baseline.js';
-import { addSource, pauseSource, resumeSource, sourceStatus, type SourceRef, type SourceSpec } from './sources.js';
+import type { Outcome } from './announce.js';
+import { addSource, pauseSource, previewSource, resumeSource, sourceStatus, type SourceRef, type SourceSpec } from './sources.js';
 
 const ADMINISTRATOR = 8n, EPHEMERAL = 64;
 export type Option = { name: string; type: number; value?: string | number | boolean; options?: Option[] };
 export type Interaction = { type: number; guild_id?: string; channel_id?: string; member?: { permissions?: string; user?: { id?: string } }; data?: { name?: string; options?: Option[] } };
 export type Response = { type: 4; data: { content: string; flags: 64; allowed_mentions: { parse: [] } } };
-export type Deps = { readFixture: (ref: SourceRef) => unknown; allowedUserIds?: string[] };
+export type TestMessage = { channel: string; content: string; allowedMentions: { parse: [] } };
+export type Deps = { readFixture: (ref: SourceRef) => unknown; allowedUserIds?: string[]; testChannels?: string[]; sendTest?: (message: TestMessage) => Outcome };
+export const TEST_LABEL = '**[TEST ANNOUNCEMENT — not a real release]**\n';
 type Args = Record<string, string | number | boolean>;
 
 const SUB_COMMAND = 1, STRING = 3, BOOLEAN = 5;
@@ -26,13 +29,15 @@ export const commandDefinition = {
       { name: 'include_prereleases', description: 'GitHub only', type: BOOLEAN }, { name: 'types', description: 'CurseForge only: release,beta,alpha', type: STRING },
       { name: 'loader', description: 'CurseForge only', type: STRING }, { name: 'game_version', description: 'CurseForge only', type: STRING }] },
     { name: 'pause', description: 'Pause a source', type: SUB_COMMAND, options: [provider, id] },
+    { name: 'preview', description: 'Privately preview the latest release; changes nothing', type: SUB_COMMAND, options: [provider, id] },
+    { name: 'test', description: 'Send a labeled test post to an explicitly authorized channel', type: SUB_COMMAND, options: [provider, id, { name: 'channel', description: 'Authorized test channel ID', type: STRING, required: true }] },
     { name: 'resume', description: 'Resume a source; missed releases are skipped unless catch_up is set', type: SUB_COMMAND, options: [provider, id,
       { name: 'catch_up', description: 'Queue recent missed releases', type: BOOLEAN }, { name: 'confirm_burst', description: 'Allow more than 5 queued posts', type: BOOLEAN }] }
   ]
 };
 
 const reply = (content: string): Response => ({ type: 4, data: { content: content.length > 1900 ? `${content.slice(0, 1890)}\n…(truncated)` : content, flags: EPHEMERAL, allowed_mentions: { parse: [] } } });
-const help = 'Commands: help, list, status, diagnostics, add, pause, resume. Administrators only; replies are private. Never send tokens or API keys to the bot; credentials are deployment configuration. Resume skips releases missed while paused unless catch_up is set; bursts of more than 5 need confirm_burst.';
+const help = 'Commands: help, list, status, diagnostics, add, pause, resume, preview, test (labeled; only to configured test channels). Administrators only; replies are private. Never send tokens or API keys to the bot; credentials are deployment configuration. Resume skips releases missed while paused unless catch_up is set; bursts of more than 5 need confirm_burst.';
 function authorized(i: Interaction, deps: Deps): boolean {
   if (!i.guild_id || !i.member) return false;
   const user = i.member.user?.id;
@@ -89,6 +94,16 @@ export function handleInteraction(path: string, interaction: Interaction, deps: 
         const a = args(sub, ['provider', 'id', 'name', 'channel', 'include_prereleases', 'types', 'loader', 'game_version']), ref = refOf(a);
         addSource(path, specOf(a, ref), () => deps.readFixture(ref));
         return reply('Source added and baselined; no announcements were sent.');
+      }
+      case 'preview': { const ref = refOf(args(sub, ['provider', 'id'])); return reply(`Preview only; nothing was posted or recorded.
+${previewSource(path, ref, () => deps.readFixture(ref))}`); }
+      case 'test': {
+        const a = args(sub, ['provider', 'id', 'channel']), ref = refOf(a), channel = str(a, 'channel');
+        if (!deps.sendTest || !deps.testChannels?.includes(channel)) throw new BaselineError('That channel is not an authorized test channel; nothing was sent');
+        const body = previewSource(path, ref, () => deps.readFixture(ref)), room = 2000 - TEST_LABEL.length;
+        const outcome = deps.sendTest({ channel, content: TEST_LABEL + (body.length > room ? `${body.slice(0, room - 1)}…` : body), allowedMentions: { parse: [] } });
+        if (outcome.state === 'sent') return reply('Labeled test post sent. No release was marked delivered.');
+        return reply(outcome.state === 'ambiguous' ? 'Test post outcome is unknown; check the channel. It was not retried and no release state changed.' : 'Test post was not delivered; no release state changed.');
       }
       case 'pause': pauseSource(path, refOf(args(sub, ['provider', 'id']))); return reply('Source paused; checkpoints kept.');
       case 'resume': {
