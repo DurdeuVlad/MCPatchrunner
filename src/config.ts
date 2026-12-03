@@ -110,3 +110,7 @@ export function resume(path: string, source: string, readFixture: () => unknown,
     });
   } finally { db.close(); }
 }
+export function list(path: string): string[] {
+  const db = new DatabaseSync(path);
+  try { setupBaseline(db); setup(db); schema(db); return db.prepare('SELECT repository FROM sources ORDER BY repository').all().map(row => String(row.repository)); } finally { db.close(); }
+}

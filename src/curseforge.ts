@@ -332,3 +332,7 @@ export function resume(path: string, id: string, readFixture: () => unknown, opt
     });
   } finally { db.close(); }
 }
+export function list(path: string): string[] {
+  const db = new DatabaseSync(path);
+  try { schema(db); return db.prepare('SELECT project_id FROM cf_sources ORDER BY CAST(project_id AS INTEGER)').all().map(row => String(row.project_id)); } finally { db.close(); }
+}
