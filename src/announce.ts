@@ -252,3 +252,10 @@ export function resolve(path: string, inputRepo: string, releaseId: string, reso
 export function retryFailed(path: string, inputRepo: string): void {
   const db = new DatabaseSync(path); try { setup(db); retryFailedShared(db, 'github', repositoryName(inputRepo)); } finally { db.close(); }
 }
+
+/** A destination may change only while no job is pending or uncertain and the source is not paired; otherwise history and merges would diverge. */
+export function assertDestinationEditable(db: DatabaseSync, provider: Provider, owner: string): void {
+  const t = tables[provider];
+  if (db.prepare(`SELECT 1 FROM ${t.jobs} WHERE ${t.owner}=? AND state IN ('queued','inflight','ambiguous')`).get(owner)) throw new BaselineError('Cannot change the destination while announcements are pending or uncertain');
+  if (tableExists(db, 'source_pairs') && db.prepare(`SELECT 1 FROM source_pairs WHERE ${provider === 'github' ? 'repository' : 'project_id'}=?`).get(owner)) throw new BaselineError('Cannot change the destination of a paired source');
+}
