@@ -162,3 +162,7 @@ Authenticated endpoints (same session and CSRF rules as login): `GET /api/overvi
 ## Container deployment
 
 See [docs/deployment.md](docs/deployment.md) for the Dockerfile, compose file, health check, backup/restore (`npm run db:backup`) and credential rotation. It records what was verified with Docker locally and what was not.
+
+## Enrolling a verified project list
+
+`admin import --db PATH --list FILE --channel ID --fixtures DIR [--dry-run]` (`src/enroll.ts`) enrolls only entries that state `fork`, carry `verified.ownership: true`, a stated open-source `license` (not unknown/NOASSERTION), 1–10 https `evidence` links, and, for forks, `forkAuthorized: true`. Each enrolled source is baselined first, so nothing historic is posted, and a GitHub/CurseForge pair is linked only when both are listed in one verified entry. `enroll: false` is an opt-out; rejected, failed and opted-out entries are reported individually and a failure never blocks other entries or leaves a half-enrolled entry. `docs/research/enrollment-list.json` records the current inventory as unknowns only: every entry is opted out until the owner verifies ownership and license files. No live enrollment, CurseForge ID lookup or repository recheck was performed; the inventory remains preliminary.
