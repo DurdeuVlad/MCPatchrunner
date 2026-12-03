@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "name": "HeapHammer",
+      "enroll": false,
+      "fork": false,
+      "unknown": [
+        "License file contains LGPL v3 and GPL v3; exact grant needs checking",
+        "Owner has not confirmed enrollment"
+      ],
+      "github": {
+        "repository": "DurdeuVlad/heaphammer"
+      },
+      "curseforge": {
+        "projectId": "1687734"
+      }
+    },
+    {
+      "name": "Gatehouse",
+      "enroll": false,
+      "fork": false,
+      "unknown": [
+        "GitHub metadata says MIT; license file not yet inspected",
+        "Owner has not confirmed enrollment"
+      ],
+      "github": {
+        "repository": "DurdeuVlad/GatehouseMC"
+      },
+      "curseforge": {
+        "projectId": "1689020"
+      }
+    },
+    {
+      "name": "ItemGraph",
+      "enroll": false,
+      "fork": false,
+      "unknown": [
+        "GitHub metadata says MIT; license file not yet inspected",
+        "Owner has not confirmed enrollment"
+      ],
+      "github": {
+        "repository": "DurdeuVlad/itemgraph"
+      },
+      "curseforge": {
+        "projectId": "1699446"
+      }
+    },
+    {
+      "name": "Straja",
+      "enroll": false,
+      "fork": false,
+      "unknown": [
+        "CurseForge project ID and repository linkage not verified"
+      ],
+      "github": {
+        "repository": "DurdeuVlad/straja-mod"
+      }
+    },
+    {
+      "name": "Dawnmine",
+      "enroll": false,
+      "fork": false,
+      "unknown": [
+        "CurseForge link not verified",
+        "Metadata NOASSERTION; LICENSE file says LGPL-3.0-only"
+      ],
+      "github": {
+        "repository": "DurdeuVlad/dawnmine"
+      }
+    },
+    {
+      "name": "Create Contour",
+      "enroll": false,
+      "fork": false,
+      "unknown": [
+        "CurseForge link not verified"
+      ],
+      "github": {
+        "repository": "DurdeuVlad/create-contour"
+      }
+    },
+    {
+      "name": "Dwurdy Sharks",
+      "enroll": false,
+      "fork": false,
+      "unknown": [
+        "Maintained community fork; GitHub metadata does not mark it as a fork",
+        "Fork authorization not recorded"
+      ],
+      "github": {
+        "repository": "DurdeuVlad/dwurdy-sharks"
+      },
+      "curseforge": {
+        "projectId": "1693295"
+      }
+    },
+    {
+      "name": "Lifepath",
+      "enroll": false,
+      "fork": false,
+      "unknown": [
+        "CurseForge link not verified"
+      ],
+      "github": {
+        "repository": "DurdeuVlad/lifepath"
+      }
+    },
+    {
+      "name": "Dwurdy's Story NPCs",
+      "enroll": false,
+      "fork": false,
+      "unknown": [
+        "No license returned in metadata",
+        "CurseForge link not verified"
+      ],
+      "github": {
+        "repository": "DurdeuVlad/dwurdys-storynpcs"
+      }
+    },
+    {
+      "name": "Dwurdy Cats",
+      "enroll": false,
+      "fork": true,
+      "unknown": [
+        "GitHub marks this as a fork; license unverified",
+        "CurseForge link not verified"
+      ],
+      "github": {
+        "repository": "DurdeuVlad/dwurdycats"
+      }
+    },
+    {
+      "name": "GriefLogger",
+      "enroll": false,
+      "fork": true,
+      "unknown": [
+        "Fork; no owned CurseForge association established"
+      ],
+      "github": {
+        "repository": "DurdeuVlad/GriefLogger"
+      }
+    }
+  ]
+}

@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { importVerifiedList } from './enroll.js';
 import { addSource, checkSource, exportSources, getSource, listSources, pauseSource, resumeSource, retryFailedSource, sourceStatus, type SourceSpec } from './sources.js';
 
 const help = `MCPatchrunner mock admin CLI (offline fixtures only; no provider is contacted, no secrets are read or printed)
@@ -15,6 +17,9 @@ Usage: admin COMMAND --db PATH [options]
           Default SKIPS releases missed while paused (they are baselined, never posted).
           --catch-up explicitly queues recent (7 day) missed releases; more than 5 queued needs --confirm-burst.
   check   --provider P --id ID --fixture FILE [--include-prereleases]  Validate a fixture without writing state.
+  import  --list FILE --channel ID --fixtures DIR [--dry-run]
+          Enrolls only entries with verified ownership, license and evidence; opted-out (enroll: false) entries are skipped; each source is baselined first.
+          Fixture files: github_<owner>__<repo>.json, curseforge_<projectId>.json.
   retry-failed --provider P --id ID
           Requeues definitively failed jobs only. Ambiguous sends are NOT retried; they are reported for manual review.
 P is github (ID is OWNER/REPO) or curseforge (ID is the numeric project ID).
@@ -22,8 +27,8 @@ Exit codes: 0 success, 1 failure, 2 usage error.
 Example: admin add --db state.db --provider github --id owner/repo --name Repo --channel 123 --fixture fixtures/github.json`;
 
 class Usage extends Error {}
-const valued = ['--db', '--provider', '--id', '--name', '--channel', '--fixture', '--types', '--loader', '--game-version'];
-const flags = ['--include-prereleases', '--catch-up', '--confirm-burst'];
+const valued = ['--list', '--fixtures', '--db', '--provider', '--id', '--name', '--channel', '--fixture', '--types', '--loader', '--game-version'];
+const flags = ['--include-prereleases', '--catch-up', '--confirm-burst', '--dry-run'];
 function parse(args: string[]): { values: Record<string, string>; on: Set<string> } {
   const values: Record<string, string> = {}, on = new Set<string>();
   for (let i = 0; i < args.length; i++) {
@@ -78,6 +83,18 @@ function run(argv: string[]): void {
       const r = ref(values), current = (() => { try { return getSource(db, r); } catch { return undefined; } })();
       const filters = current?.filters ?? (r.provider === 'github' ? { includePrereleases: on.has('--include-prereleases') } : undefined);
       console.log(`Offline fixture check passed: ${checkSource(r, fixture(values), filters)} eligible item(s); no provider contacted.`); break;
+    }
+    case 'import': {
+      only('--dry-run'); need(values, '--list', '--channel', '--fixtures');
+      const dir = values['--fixtures']!;
+      const results = importVerifiedList(db, JSON.parse(readFileSync(values['--list']!, 'utf8')) as unknown, { channel: values['--channel']!, dryRun: on.has('--dry-run'), readFixture: ref => {
+        const id = ref.provider === 'github' ? ref.source.toLowerCase().replace('/', '__') : ref.projectId;
+        if (!/^[a-z0-9._-]+$/.test(id) || id.startsWith('.')) throw new Error('Unsafe project identifier for a fixture file');
+        return JSON.parse(readFileSync(join(dir, `${ref.provider}_${id}.json`), 'utf8')) as unknown;
+      } });
+      for (const r of results) console.log(`${r.status}: ${r.name}${r.reasons.length ? ` (${r.reasons.join('; ')})` : ''}`);
+      if (results.some(r => r.status === 'failed' || r.status === 'rejected')) process.exitCode = 1;
+      break;
     }
     case 'retry-failed': {
       only(); const ambiguous = retryFailedSource(db, ref(values));
