@@ -1,0 +1,71 @@
+/** Single-active polling worker cycle over injected provider clients and an injected Discord sink. No network, scheduler or real provider lives here.
+ *  Each source is isolated: transient fetch failures are retried with backoff, persistent ones alert once, and Discord failures raise destination alerts. */
+import { DatabaseSync } from 'node:sqlite';
+import { deliver as deliverGithub, enqueue as enqueueGithub, transaction, type Sink } from './announce.js';
+import { deliver as deliverForge, enqueue as enqueueForge } from './curseforge.js';
+import { ProviderError, runSources, withRetry, type AlertOptions, type Backoff, type Notification } from './health.js';
+import { getSource, listSources, type SourceConfig } from './sources.js';
+
+export type Providers = { github(repository: string): Promise<unknown>; curseforge(projectId: string): Promise<unknown> };
+export type CycleDeps = {
+  providers: Providers; sink: Sink; owner: string; now?: () => number; sleep?: (seconds: number) => Promise<void>;
+  maxAttempts?: number; backoff?: Backoff; alerts?: AlertOptions; leaseSeconds?: number;
+};
+export type SourceOutcome = { key: string; status: 'paused' | 'delivered'; queued: number; delivery: string };
+export type CycleResult = { ran: boolean; reason?: string; outcomes: SourceOutcome[]; notifications: Notification[]; failed: string[] };
+const keyOf = (s: SourceConfig) => s.provider === 'github' ? `github:${s.source}` : `curseforge:${s.projectId}`;
+
+function leaseSchema(db: DatabaseSync): void { db.exec('CREATE TABLE IF NOT EXISTS worker_lease (id INTEGER PRIMARY KEY CHECK(id=1), owner TEXT NOT NULL, expires_at REAL NOT NULL)'); }
+/** Take the single worker lease unless another owner holds an unexpired one. */
+export function acquireLease(path: string, owner: string, now: number, ttlSeconds: number): boolean {
+  const db = new DatabaseSync(path);
+  try {
+    leaseSchema(db);
+    return transaction(db, () => {
+      const row = db.prepare('SELECT owner,expires_at FROM worker_lease WHERE id=1').get();
+      if (row && row.owner !== owner && Number(row.expires_at) > now) return false;
+      db.prepare('INSERT INTO worker_lease(id,owner,expires_at) VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at').run(owner, now + ttlSeconds);
+      return true;
+    });
+  } finally { db.close(); }
+}
+export function releaseLease(path: string, owner: string): void {
+  const db = new DatabaseSync(path);
+  try { leaseSchema(db); db.prepare('DELETE FROM worker_lease WHERE id=1 AND owner=?').run(owner); } finally { db.close(); }
+}
+/** Wrap the sink so definitive and uncertain Discord outcomes are observed; the wrapped sink still returns each outcome unchanged. */
+function observe(sink: Sink, seen: string[]): Sink {
+  const wrapped = ((message) => { const outcome = sink(message); if (outcome.state === 'failed' || outcome.state === 'ambiguous') seen.push(outcome.reason); return outcome; }) as Sink;
+  wrapped.outboxId = sink.outboxId;
+  if (sink.edit) wrapped.edit = (id, message) => { const outcome = sink.edit!(id, message); if (outcome.state === 'failed' || outcome.state === 'ambiguous') seen.push(outcome.reason); return outcome; };
+  return wrapped;
+}
+
+/** One polling pass over every configured source. Returns notifications for the caller to post to the private admin channel. */
+export async function runCycle(path: string, deps: CycleDeps): Promise<CycleResult> {
+  const now = deps.now ?? (() => Date.now() / 1000), sleep = deps.sleep ?? ((s: number) => new Promise<void>(r => setTimeout(r, s * 1000)));
+  if (!acquireLease(path, deps.owner, now(), deps.leaseSeconds ?? 300)) return { ran: false, reason: 'Another worker holds the lease', outcomes: [], notifications: [], failed: [] };
+  try {
+    const sources = new Map(listSources(path).map(s => [keyOf(s), s]));
+    const failures: string[] = [], outcomes: SourceOutcome[] = [];
+    const { notifications, results } = await runSources(path, [...sources.keys()], async key => {
+      const source = sources.get(key)!;
+      if (!source.enabled) return { key, status: 'paused', queued: 0, delivery: 'paused' } as SourceOutcome;
+      const data = await withRetry(() => source.provider === 'github' ? deps.providers.github(source.source) : deps.providers.curseforge(source.projectId), { sleep, ...(deps.maxAttempts === undefined ? {} : { maxAttempts: deps.maxAttempts }), ...(deps.backoff ? { backoff: deps.backoff } : {}) });
+      const current = getSource(path, source.provider === 'github' ? { provider: 'github', source: source.source } : { provider: 'curseforge', projectId: source.projectId });
+      if (!current.enabled) return { key, status: 'paused', queued: 0, delivery: 'paused' } as SourceOutcome;
+      const seen: string[] = [], sink = observe(deps.sink, seen);
+      const queued = source.provider === 'github' ? enqueueGithub(path, source.source, source.channel, data) : enqueueForge(path, source.projectId, () => data);
+      const delivery = source.provider === 'github' ? deliverGithub(path, source.source, sink, now()) : deliverForge(path, source.projectId, sink, now());
+      if (seen.length) throw new ProviderError(`Discord delivery problem: ${seen[0]}`, 'destination');
+      return { key, status: 'delivered', queued, delivery } as SourceOutcome;
+    }, now, deps.alerts);
+    for (const key of sources.keys()) { const r = results.get(key); if (r) outcomes.push(r); else failures.push(key); }
+    return { ran: true, outcomes, notifications, failed: failures };
+  } finally { releaseLease(path, deps.owner); }
+}
+/** Repeat cycles until `shouldStop()`; the caller supplies sleep so tests and the entrypoint control timing. */
+export async function runLoop(path: string, deps: CycleDeps, options: { intervalSeconds: number; shouldStop: () => boolean; onCycle?: (result: CycleResult) => void }): Promise<void> {
+  const sleep = deps.sleep ?? ((s: number) => new Promise<void>(r => setTimeout(r, s * 1000)));
+  while (!options.shouldStop()) { options.onCycle?.(await runCycle(path, deps)); if (!options.shouldStop()) await sleep(options.intervalSeconds); }
+}
