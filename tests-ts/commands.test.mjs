@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, test } from 'node:test';
+import { commandDefinition, handleInteraction } from '../dist/commands.js';
+import { getSource, listSources } from '../dist/sources.js';
+import { completeFixture, coreFile } from './cf-core-fixture.mjs';
+
+const dirs = [];
+const temp = () => { const dir = mkdtempSync(join(tmpdir(), 'mock-commands-')); dirs.push(dir); return join(dir, 'state.db'); };
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+const release = id => ({ id: String(id), draft: false, prerelease: false, published_at: new Date(Date.now() - 86400000).toISOString(), tag_name: `v${id}`, html_url: `https://github.com/owner/repo/releases/tag/v${id}`, body: 'changes' });
+const gh = (...releases) => ({ repository: 'owner/repo', id: '9007199254740993', public: true, pages: [{ releases, next: null }] });
+const deps = { readFixture: ref => ref.provider === 'github' ? gh(release(1)) : completeFixture('42', [[coreFile(1)]]) };
+const opts = obj => Object.entries(obj).map(([name, value]) => ({ name, type: typeof value === 'boolean' ? 5 : 3, value }));
+const call = (sub, options = {}, member = { permissions: '8', user: { id: '1' } }, extra = {}) =>
+  ({ type: 2, guild_id: '10', channel_id: '20', ...(member ? { member } : {}), data: { name: 'patchrunner', options: [{ name: sub, type: 1, options: opts(options) }] }, ...extra });
+const text = response => response.data.content;
+const addGithub = { provider: 'github', id: 'owner/repo', name: 'Repo', channel: '123' };
+
+function assertPrivate(response) {
+  assert.equal(response.type, 4);
+  assert.equal(response.data.flags, 64);
+  assert.deepEqual(response.data.allowed_mentions, { parse: [] });
+  assert.ok(response.data.content.length <= 2000);
+}
+
+test('command definition is administrator-only, guild-only and has no credential options', () => {
+  assert.equal(commandDefinition.default_member_permissions, '8');
+  assert.equal(commandDefinition.dm_permission, false);
+  assert.doesNotMatch(JSON.stringify(commandDefinition), /token|secret|password|api.?key/i);
+  assert.deepEqual(commandDefinition.options.map(o => o.name), ['help', 'list', 'status', 'diagnostics', 'add', 'pause', 'resume']);
+});
+
+test('administrators add, list, pause and resume sources with only private replies', () => {
+  const db = temp();
+  const responses = [
+    handleInteraction(db, call('add', addGithub), deps),
+    handleInteraction(db, call('add', { provider: 'curseforge', id: '42', name: 'Mod', channel: '456', types: 'release,beta', loader: 'fabric' }), deps),
+    handleInteraction(db, call('list'), deps), handleInteraction(db, call('status'), deps), handleInteraction(db, call('diagnostics'), deps),
+    handleInteraction(db, call('pause', { provider: 'github', id: 'owner/repo' }), deps),
+    handleInteraction(db, call('resume', { provider: 'github', id: 'owner/repo' }), deps)
+  ];
+  responses.forEach(assertPrivate);
+  assert.match(text(responses[0]), /baselined; no announcements/);
+  assert.match(text(responses[2]), /github: Repo \(enabled\)\ncurseforge: Mod \(enabled\)/);
+  assert.match(text(responses[3]), /queued 0, sent 0, failed 0, ambiguous 0/);
+  assert.match(text(responses[4]), /No issues found/);
+  assert.match(text(responses[6]), /skipped, not posted/);
+  assert.deepEqual(listSources(db).map(s => s.enabled), [true, true]);
+});
+
+test('unauthorized, non-administrator, malformed-permission and direct-message callers cannot read or mutate', () => {
+  const db = temp();
+  handleInteraction(db, call('add', addGithub), deps);
+  for (const member of [{ permissions: '0', user: { id: '2' } }, { permissions: '2147483639', user: { id: '2' } }, { permissions: 'abc', user: { id: '2' } }, { user: { id: '2' } }, { permissions: 8, user: { id: '2' } }, null]) {
+    for (const [sub, options] of [['add', { ...addGithub, id: 'other/repo' }], ['pause', { provider: 'github', id: 'owner/repo' }], ['resume', { provider: 'github', id: 'owner/repo' }], ['list', {}], ['status', {}], ['diagnostics', {}]]) {
+      const response = handleInteraction(db, call(sub, options, member), deps);
+      assertPrivate(response);
+      assert.match(text(response), /must be a server administrator/);
+    }
+  }
+  assert.match(text(handleInteraction(db, call('list', {}, { permissions: '8', user: { id: '1' } }, { guild_id: undefined }), deps)), /must be a server administrator/);
+  assert.deepEqual(getSource(db, { provider: 'github', source: 'owner/repo' }).enabled, true);
+  assert.equal(listSources(db).length, 1);
+});
+
+test('an optional user allowlist is enforced in addition to the administrator permission', () => {
+  const db = temp(), restricted = { ...deps, allowedUserIds: ['1'] };
+  assert.match(text(handleInteraction(db, call('list', {}, { permissions: '8', user: { id: '2' } }), restricted)), /must be a server administrator/);
+  assert.match(text(handleInteraction(db, call('list'), restricted)), /No sources configured/);
+});
+
+test('help works for everyone and reveals no configuration', () => {
+  const db = temp();
+  handleInteraction(db, call('add', addGithub), deps);
+  const response = handleInteraction(db, call('help', {}, { permissions: '0', user: { id: '9' } }), deps);
+  assertPrivate(response);
+  assert.match(text(response), /catch_up/);
+  assert.doesNotMatch(text(response), /owner\/repo|Repo/);
+});
+
+test('invalid input receives a clear private reply and leaves no state or echoed secrets', () => {
+  const db = temp(), secret = 'MTA1ODg5.secretvalue.token';
+  const cases = [
+    ['add', { ...addGithub, channel: 'not-a-channel' }, /Invalid mock channel ID/],
+    ['add', { ...addGithub, token: secret }, /Unknown option: token/],
+    ['add', { ...addGithub, types: 'beta' }, /apply to curseforge only/],
+    ['add', { provider: 'curseforge', id: '42', name: 'Mod', channel: '1', include_prereleases: true }, /applies to github only/],
+    ['add', { provider: 'gitlab', id: 'x', name: 'n', channel: '1' }, /provider must be github or curseforge/],
+    ['add', { provider: 'curseforge', id: '42', name: 'Mod', channel: '1', types: 'stable' }, /release types/],
+    ['pause', { provider: 'github', id: 'owner/repo' }, /does not exist|missing|Source/],
+    ['resume', { provider: 'github', id: 'owner/repo', confirm_burst: true }, /confirm_burst requires catch_up/],
+    ['resume', { provider: 'github', id: 'owner/repo', catch_up: 'yes' }, /true or false/]
+  ];
+  for (const [sub, options, pattern] of cases) {
+    const response = handleInteraction(db, call(sub, options), deps);
+    assertPrivate(response);
+    assert.match(text(response), pattern, sub);
+    assert.doesNotMatch(text(response), /secretvalue/);
+  }
+  const broken = handleInteraction(db, call('add', addGithub), { readFixture: () => { throw new TypeError('internal path C:\\secret'); } });
+  assert.match(text(broken), /command failed/);
+  assert.doesNotMatch(text(broken), /secret/);
+  assert.deepEqual(listSources(db), []);
+});
+
+test('catch-up bursts need confirmation and malformed routing is refused privately', () => {
+  const db = temp(), ref = { provider: 'github', id: 'owner/repo' };
+  const many = { readFixture: () => gh(...[1, 2, 3, 4, 5, 6, 7].map(release)) };
+  handleInteraction(db, call('add', addGithub), { readFixture: () => gh() });
+  handleInteraction(db, call('pause', ref), deps);
+  assert.match(text(handleInteraction(db, call('resume', { ...ref, catch_up: true }), many)), /confirm burst/);
+  assert.equal(getSource(db, { provider: 'github', source: 'owner/repo' }).enabled, false);
+  assert.match(text(handleInteraction(db, call('resume', { ...ref, catch_up: true, confirm_burst: true }), many)), /7 missed announcement/);
+  for (const bad of [{ type: 1 }, { type: 2, data: { name: 'other' } }, call('list', {}, undefined, { data: { name: 'patchrunner', options: [] } }), call('list', {}, undefined, { data: { name: 'patchrunner', options: [{ name: 'list', type: 3, value: 'x' }] } })]) {
+    assertPrivate(handleInteraction(db, bad, deps));
+  }
+});
