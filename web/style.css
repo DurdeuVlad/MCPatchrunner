@@ -287,3 +287,11 @@ h1 {
 }
 
 }
+.login{max-width:360px;margin:12vh auto;padding:24px}
+.login form,form.panel,.release form{display:flex;flex-direction:column;gap:10px}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px}
+label:has(input[type=checkbox]),label:has(input[type=radio]){flex-direction:row;align-items:center;gap:8px}
+input,select{padding:8px;border:1px solid #cfd8d3;border-radius:6px;font:inherit}
+[role=alert]{color:#a05844}
+li.release{display:flex;align-items:flex-start;gap:12px;list-style:none;padding:12px 0}
+ul.list{padding:0;margin:0}
