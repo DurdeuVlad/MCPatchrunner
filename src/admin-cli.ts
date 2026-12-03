@@ -1,0 +1,93 @@
+import { readFileSync } from 'node:fs';
+import { addSource, checkSource, exportSources, getSource, listSources, pauseSource, resumeSource, retryFailedSource, sourceStatus, type SourceSpec } from './sources.js';
+
+const help = `MCPatchrunner mock admin CLI (offline fixtures only; no provider is contacted, no secrets are read or printed)
+
+Usage: admin COMMAND --db PATH [options]
+  list                         Show configured sources.
+  export                       Print canonical configuration as JSON.
+  status                       Show enabled state and delivery counts per source.
+  add     --provider P --id ID --name NAME --channel ID --fixture FILE
+          [--include-prereleases] (github) | [--types release,beta,alpha] [--loader L] [--game-version V] (curseforge)
+          Baselines existing releases/files first; nothing old is announced.
+  pause   --provider P --id ID    Stop posting; checkpoints are kept.
+  resume  --provider P --id ID --fixture FILE [--catch-up [--confirm-burst]]
+          Default SKIPS releases missed while paused (they are baselined, never posted).
+          --catch-up explicitly queues recent (7 day) missed releases; more than 5 queued needs --confirm-burst.
+  check   --provider P --id ID --fixture FILE [--include-prereleases]  Validate a fixture without writing state.
+  retry-failed --provider P --id ID
+          Requeues definitively failed jobs only. Ambiguous sends are NOT retried; they are reported for manual review.
+P is github (ID is OWNER/REPO) or curseforge (ID is the numeric project ID).
+Exit codes: 0 success, 1 failure, 2 usage error.
+Example: admin add --db state.db --provider github --id owner/repo --name Repo --channel 123 --fixture fixtures/github.json`;
+
+class Usage extends Error {}
+const valued = ['--db', '--provider', '--id', '--name', '--channel', '--fixture', '--types', '--loader', '--game-version'];
+const flags = ['--include-prereleases', '--catch-up', '--confirm-burst'];
+function parse(args: string[]): { values: Record<string, string>; on: Set<string> } {
+  const values: Record<string, string> = {}, on = new Set<string>();
+  for (let i = 0; i < args.length; i++) {
+    const key = args[i]!;
+    if (flags.includes(key)) on.add(key);
+    else if (valued.includes(key) && args[i + 1] !== undefined && !args[i + 1]!.startsWith('--')) { if (key in values) throw new Usage(`Duplicate ${key}`); values[key] = args[++i]!; }
+    else throw new Usage(`Unknown or incomplete option: ${key}`);
+  }
+  return { values, on };
+}
+const need = (values: Record<string, string>, ...keys: string[]) => { for (const k of keys) if (!values[k]) throw new Usage(`Missing ${k}`); };
+function ref(values: Record<string, string>) {
+  need(values, '--provider', '--id');
+  if (values['--provider'] === 'github') return { provider: 'github', source: values['--id']! };
+  if (values['--provider'] === 'curseforge') return { provider: 'curseforge', projectId: values['--id']! };
+  throw new Usage('--provider must be github or curseforge');
+}
+const fixture = (values: Record<string, string>) => { need(values, '--fixture'); const file = values['--fixture']!; return () => JSON.parse(readFileSync(file, 'utf8')) as unknown; };
+const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
+
+function run(argv: string[]): void {
+  const [command, ...rest] = argv;
+  if (!command || command === '--help' || command === 'help' || rest.includes('--help')) { console.log(help); return; }
+  const { values, on } = parse(rest);
+  need(values, '--db');
+  const db = values['--db']!;
+  const only = (...allowed: string[]) => { for (const f of on) if (!allowed.includes(f)) throw new Usage(`${f} does not apply to ${command}`); };
+  switch (command) {
+    case 'list': only(); print(listSources(db)); break;
+    case 'export': only(); print(exportSources(db)); break;
+    case 'status': only(); print(sourceStatus(db)); break;
+    case 'add': {
+      only('--include-prereleases'); need(values, '--name', '--channel');
+      const r = ref(values), base = { displayName: values['--name']!, channel: values['--channel']! };
+      const spec = r.provider === 'github'
+        ? { provider: 'github', source: r.source, ...base, filters: { includePrereleases: on.has('--include-prereleases') } }
+        : { provider: 'curseforge', projectId: r.projectId, ...base, filters: { types: (values['--types'] ?? 'release').split(','), ...(values['--loader'] ? { loader: values['--loader'] } : {}), ...(values['--game-version'] ? { gameVersion: values['--game-version'] } : {}) } };
+      if (r.provider === 'github' && (values['--types'] || values['--loader'] || values['--game-version'])) throw new Usage('--types, --loader and --game-version apply to curseforge only');
+      if (r.provider === 'curseforge' && on.has('--include-prereleases')) throw new Usage('--include-prereleases applies to github only');
+      addSource(db, spec as SourceSpec, fixture(values));
+      console.log('Source added and baselined; no announcements sent.'); break;
+    }
+    case 'pause': only(); pauseSource(db, ref(values)); console.log('Source paused; checkpoints kept.'); break;
+    case 'resume': {
+      only('--catch-up', '--confirm-burst');
+      if (on.has('--confirm-burst') && !on.has('--catch-up')) throw new Usage('--confirm-burst requires --catch-up');
+      const queued = resumeSource(db, ref(values), fixture(values), { catchUp: on.has('--catch-up'), confirmBurst: on.has('--confirm-burst') });
+      console.log(on.has('--catch-up') ? `Source resumed; ${queued} missed announcement(s) queued.` : 'Source resumed; missed releases were skipped, not posted.'); break;
+    }
+    case 'check': {
+      only('--include-prereleases');
+      const r = ref(values), current = (() => { try { return getSource(db, r); } catch { return undefined; } })();
+      const filters = current?.filters ?? (r.provider === 'github' ? { includePrereleases: on.has('--include-prereleases') } : undefined);
+      console.log(`Offline fixture check passed: ${checkSource(r, fixture(values), filters)} eligible item(s); no provider contacted.`); break;
+    }
+    case 'retry-failed': {
+      only(); const ambiguous = retryFailedSource(db, ref(values));
+      console.log(`Failed jobs requeued.${ambiguous ? ` ${ambiguous} ambiguous send(s) were NOT retried and need manual review.` : ''}`); break;
+    }
+    default: throw new Usage(`Unknown command: ${command}`);
+  }
+}
+try { run(process.argv.slice(2)); }
+catch (error) {
+  console.error(`${error instanceof Usage ? 'Usage error' : 'Failed'}: ${error instanceof Error ? error.message : 'unknown error'}${error instanceof Usage ? '\nRun "admin --help".' : ''}`);
+  process.exitCode = error instanceof Usage ? 2 : 1;
+}

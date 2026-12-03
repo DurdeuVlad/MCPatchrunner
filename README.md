@@ -126,3 +126,7 @@ Offline CurseForge file announcements retain bounded raw-link evidence extracted
 ## Unified source configuration
 
 `src/sources.ts` is the single validated entry point for mock source configuration: `addSource`, `getSource`, `listSources`, `pauseSource`, `resumeSource` and `exportSources`. Specs are provider-discriminated (`github` with `filters.includePrereleases`, `curseforge` with `filters.types/loader/gameVersion`), reject unknown fields and invalid channels or filters before scanning, and baseline atomically before a source is enabled. Resume defaults to skip; catch-up is explicit and bursts need confirmation. Reads and exports contain no credentials, checkpoints or messages. This is a library service only: no CLI, Discord or dashboard surface yet.
+
+## Mock admin CLI
+
+`npm run build && npm run admin:mock -- --help` lists `list`, `export`, `status`, `add`, `pause`, `resume`, `check` and `retry-failed` over the same SQLite state as the other mock services (`--db PATH`). Output is JSON or one-line messages; exit codes are 0 success, 1 failure, 2 usage error. Resume skips missed releases by default; `--catch-up` is explicit and more than five queued announcements need `--confirm-burst`. `retry-failed` requeues only definitively failed jobs and reports ambiguous sends for manual review instead of retrying them. There is no remove command, so no destructive flag exists yet. Fixtures are offline; no provider is contacted and no secrets are read or printed. A container smoke test is not yet performed.

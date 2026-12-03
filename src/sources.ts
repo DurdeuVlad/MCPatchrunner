@@ -1,5 +1,8 @@
 /** One validated, provider-discriminated configuration service over the GitHub and CurseForge mock sources. Reads never contain credentials. */
+import { DatabaseSync } from 'node:sqlite';
 import * as github from './config.js';
+import * as githubAnnounce from './announce.js';
+import { repositoryName, scanFixture } from './baseline.js';
 import * as curseforge from './curseforge.js';
 import { ConfigError } from './config.js';
 
@@ -69,4 +72,31 @@ export function resumeSource(path: string, ref: unknown, readFixture: () => unkn
 /** Portable export of canonical configuration; contains no credentials, state, checkpoints or messages. */
 export function exportSources(path: string): { version: 1; sources: SourceConfig[] } {
   return { version: 1, sources: listSources(path) };
+}
+
+export type Counts = { queued: number; inflight: number; sent: number; ambiguous: number; failed: number };
+export type SourceStatus = SourceConfig & { announcements: Counts };
+function countsFor(db: DatabaseSync, source: SourceConfig): Counts {
+  const [table, column, owner] = source.provider === 'github' ? ['announcements', 'repository', source.source] : ['cf_announcements', 'project_id', source.projectId];
+  const counts: Counts = { queued: 0, inflight: 0, sent: 0, ambiguous: 0, failed: 0 };
+  for (const row of db.prepare(`SELECT state, COUNT(*) AS n FROM ${table} WHERE ${column}=? GROUP BY state`).all(owner)) counts[row.state as keyof Counts] = Number(row.n);
+  return counts;
+}
+/** Per-source delivery counts; `ambiguous` sends need manual resolution and are never retried automatically. */
+export function sourceStatus(path: string): SourceStatus[] {
+  const sources = listSources(path), db = new DatabaseSync(path);
+  try { return sources.map(source => ({ ...source, announcements: countsFor(db, source) })); } finally { db.close(); }
+}
+/** Requeue only definitively failed jobs. Ambiguous and in-flight sends are untouched; returns the ambiguous count left for review. */
+export function retryFailedSource(path: string, ref: unknown): number {
+  const r = refOf(ref);
+  if (r.provider === 'github') githubAnnounce.retryFailed(path, r.source); else curseforge.retryFailed(path, r.projectId);
+  const source = getSource(path, r), db = new DatabaseSync(path);
+  try { return countsFor(db, source).ambiguous; } finally { db.close(); }
+}
+/** Offline fixture validation only; no provider is contacted and nothing is written. */
+export function checkSource(ref: unknown, readFixture: () => unknown, filters?: unknown): number {
+  const r = refOf(ref);
+  if (r.provider === 'github') return scanFixture(repositoryName(r.source), readFixture(), (filters as { includePrereleases?: boolean } | undefined)?.includePrereleases === true).releases.length;
+  return curseforge.scan(r.projectId, readFixture(), (filters ?? { types: ['release', 'beta', 'alpha'] }) as curseforge.Filters).length;
 }
