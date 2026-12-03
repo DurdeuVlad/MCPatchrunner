@@ -15,6 +15,7 @@
     "announce:mock": "node dist/announce-cli.js",
     "admin:mock": "node dist/admin-cli.js",
     "dashboard": "node dist/dashboard-cli.js",
+    "db:backup": "node dist/backup-cli.js",
     "build:web": "node scripts/build-web.mjs",
     "serve:web": "esbuild --serve=127.0.0.1:8000 --servedir=web-dist"
   },

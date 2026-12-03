@@ -1,0 +1,19 @@
+services:
+  patchrunner:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - patchrunner-data:/data
+    environment:
+      DASHBOARD_SECURE_COOKIES: "0"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  patchrunner-data:

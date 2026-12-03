@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
 import { BaselineError } from './baseline.js';
+import { healthCheck } from './health.js';
 import { csrfValid, login, logout, session } from './dashboard-auth.js';
 import { addSource, editSource, listSources, pauseSource, resumeSource, retryAnnouncement, type SourceRef } from './sources.js';
 import { announcements, overview } from './overview.js';
@@ -66,6 +67,7 @@ export function createDashboard(dbPath: string, options: ServerOptions = {}): Se
           log('login ok');
           return send(res, 200, { csrfToken: result.csrf }, { 'set-cookie': `${COOKIE}=${result.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(result.expiresAt - now())}${secure}` });
         }
+        if (url.pathname === '/healthz' && (method === 'GET' || method === 'HEAD')) { const h = healthCheck(dbPath); return send(res, h.ok ? 200 : 503, { ok: h.ok }); }
         const asset = ASSETS[url.pathname];
         if (asset && options.staticDir && (method === 'GET' || method === 'HEAD')) {
           let file: Buffer;

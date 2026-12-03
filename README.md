@@ -158,3 +158,7 @@ Authenticated endpoints (same session and CSRF rules as login): `GET /api/overvi
 ## Dashboard announcements and retry
 
 `GET /api/announcements[?state=]` lists recorded jobs for both providers with source, destination channel, publication time, recorded message ID (a Discord message link cannot be built because the guild ID is not stored), a redacted reason, and `retryable`/`needsReview` flags. `POST /api/announcements/retry` (session + CSRF) requeues exactly one job and only if it is definitively `failed`; ambiguous, sent, queued and in-flight jobs are refused, because an uncertain send may already be posted and must be checked in Discord and resolved through the existing review workflow. The UI requires a second confirmation click. Editing or deleting Discord posts is not offered. Browser interaction was verified under jsdom only.
+
+## Container deployment
+
+See [docs/deployment.md](docs/deployment.md) for the Dockerfile, compose file, health check, backup/restore (`npm run db:backup`) and credential rotation. It records what was verified with Docker locally and what was not.

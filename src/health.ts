@@ -1,5 +1,6 @@
 /** Operational health: error classification, bounded backoff, grouped persisted alerts with recovery, per-source isolation and a database health probe.
  *  Pure of network and clocks: callers inject `now`, `sleep` and `rng`; alert text is returned for the caller to deliver to a private admin channel. */
+import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { transaction } from './announce.js';
 
@@ -118,6 +119,7 @@ export async function runSources<T>(path: string, keys: string[], work: (key: st
 export function healthCheck(path: string): { ok: boolean; reason?: string } {
   let db: DatabaseSync | undefined;
   try {
+    if (!existsSync(path)) return { ok: false, reason: 'database unavailable' };
     db = new DatabaseSync(path);
     db.exec('PRAGMA busy_timeout=2000');
     if (db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok') return { ok: false, reason: 'database integrity check failed' };
