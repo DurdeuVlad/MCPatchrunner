@@ -118,3 +118,13 @@ test('catch-up bursts need confirmation and malformed routing is refused private
     assertPrivate(handleInteraction(db, bad, deps));
   }
 });
+
+test('diagnostics lists open health alerts privately, with secrets already redacted', async () => {
+  const { recordFailure, ProviderError } = await import('../dist/health.js');
+  const db = temp();
+  recordFailure(db, 'github:owner/repo', new ProviderError('Missing Access token=abc123', 'permission'), 1);
+  const response = handleInteraction(db, call('diagnostics'), deps);
+  assertPrivate(response);
+  assert.match(text(response), /Open permission alert for github:owner\/repo: 1 failure\(s\) — Missing Access \[redacted\]/);
+  assert.doesNotMatch(text(response), /abc123/);
+});

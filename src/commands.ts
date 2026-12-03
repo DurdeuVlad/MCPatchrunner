@@ -2,6 +2,7 @@
  *  every response is ephemeral with mentions disabled, and every command is authorized server-side from the interaction's own permission data. */
 import { BaselineError } from './baseline.js';
 import type { Outcome } from './announce.js';
+import { healthCheck, openAlerts } from './health.js';
 import { addSource, pauseSource, previewSource, resumeSource, sourceStatus, type SourceRef, type SourceSpec } from './sources.js';
 
 const ADMINISTRATOR = 8n, EPHEMERAL = 64;
@@ -88,6 +89,9 @@ export function handleInteraction(path: string, interaction: Interaction, deps: 
       case 'diagnostics': {
         const lines = sourceStatus(path).filter(s => s.announcements.failed || s.announcements.ambiguous || s.announcements.inflight || !s.enabled)
           .map(s => `${label(s)} — failed ${s.announcements.failed}, ambiguous ${s.announcements.ambiguous} (needs manual review), in flight ${s.announcements.inflight}`);
+        const health = healthCheck(path);
+        if (!health.ok) lines.unshift(`Database problem: ${health.reason}. Sending is halted until it recovers.`);
+        for (const alert of openAlerts(path).slice(0, 10)) lines.push(`Open ${alert.kind} alert for ${alert.sourceKey}: ${alert.failures} failure(s) — ${alert.message}`);
         return reply(lines.length ? lines.slice(0, 20).join('\n') : 'No issues found.');
       }
       case 'add': {
