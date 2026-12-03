@@ -45,14 +45,18 @@ export function scanFixture(repo: string, value: unknown, includePrereleases: bo
   return { id, releases: [...seen] };
 }
 
+export function setupBaseline(db: DatabaseSync): void {
+  db.exec(`PRAGMA foreign_keys=ON;
+      CREATE TABLE IF NOT EXISTS sources (repository TEXT PRIMARY KEY, github_id INTEGER NOT NULL UNIQUE, include_prereleases INTEGER NOT NULL CHECK(include_prereleases IN (0,1)));
+      CREATE TABLE IF NOT EXISTS seen_releases (repository TEXT NOT NULL REFERENCES sources(repository), release_id INTEGER NOT NULL, PRIMARY KEY(repository, release_id));`);
+}
+
 export function baseline(dbPath: string, inputRepo: string, includePrereleases: boolean, readFixture: () => unknown): { created: boolean; count: number } {
   const repo = repositoryName(inputRepo);
   if (typeof includePrereleases !== 'boolean') throw new BaselineError('Prerelease setting must be boolean');
   const db = new DatabaseSync(dbPath);
   try {
-    db.exec(`PRAGMA foreign_keys=ON;
-      CREATE TABLE IF NOT EXISTS sources (repository TEXT PRIMARY KEY, github_id INTEGER NOT NULL UNIQUE, include_prereleases INTEGER NOT NULL CHECK(include_prereleases IN (0,1)));
-      CREATE TABLE IF NOT EXISTS seen_releases (repository TEXT NOT NULL REFERENCES sources(repository), release_id INTEGER NOT NULL, PRIMARY KEY(repository, release_id));`);
+    setupBaseline(db);
     const existing = db.prepare('SELECT include_prereleases FROM sources WHERE repository=?').get(repo);
     if (existing) {
       if (Boolean(existing.include_prereleases) !== includePrereleases) throw new BaselineError('Repository already baselined with a different prerelease setting');
