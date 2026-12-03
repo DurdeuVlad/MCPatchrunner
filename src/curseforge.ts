@@ -230,7 +230,7 @@ function htmlText(input: string): string {
   return truncated ? `${text}\nRelease notes were truncated before parsing; read the full file.` : text;
 }
 /** Render validated Core fields as inert plain text; links are never requested. */
-function render(file: CoreFile, source: Source, notesHtml: string): { published: string; content: string } {
+export function render(file: CoreFile, source: Source, notesHtml: string): { published: string; content: string } {
   const date = publicationDate(file.fileDate);
   const heading = `${source.displayName} — ${file.displayName.slice(0, 150)}\n`;
   const type = file.releaseType === 'release' ? '' : `Release type: ${file.releaseType}\n`;

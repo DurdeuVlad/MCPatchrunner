@@ -30,7 +30,7 @@ test('command definition is administrator-only, guild-only and has no credential
   assert.equal(commandDefinition.default_member_permissions, '8');
   assert.equal(commandDefinition.dm_permission, false);
   assert.doesNotMatch(JSON.stringify(commandDefinition), /token|secret|password|api.?key/i);
-  assert.deepEqual(commandDefinition.options.map(o => o.name), ['help', 'list', 'status', 'diagnostics', 'add', 'pause', 'resume']);
+  assert.deepEqual(commandDefinition.options.map(o => o.name), ['help', 'list', 'status', 'diagnostics', 'add', 'pause', 'preview', 'test', 'resume']);
 });
 
 test('administrators add, list, pause and resume sources with only private replies', () => {

@@ -2,7 +2,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import * as github from './config.js';
 import * as githubAnnounce from './announce.js';
-import { repositoryName, scanFixture } from './baseline.js';
+import { positiveId, record, repositoryName, scanFixture, BaselineError } from './baseline.js';
 import * as curseforge from './curseforge.js';
 import { ConfigError } from './config.js';
 
@@ -99,4 +99,25 @@ export function checkSource(ref: unknown, readFixture: () => unknown, filters?: 
   const r = refOf(ref);
   if (r.provider === 'github') return scanFixture(repositoryName(r.source), readFixture(), (filters as { includePrereleases?: boolean } | undefined)?.includePrereleases === true).releases.length;
   return curseforge.scan(r.projectId, readFixture(), (filters ?? { types: ['release', 'beta', 'alpha'] }) as curseforge.Filters).length;
+}
+/** Render the most recently published eligible item of a configured source from an offline fixture. Read-only: no checkpoint, job or setting is written. */
+export function previewSource(path: string, ref: unknown, readFixture: () => unknown): string {
+  const r = refOf(ref), source = getSource(path, r), fixture = readFixture();
+  if (source.provider === 'github') {
+    const scan = scanFixture(repositoryName(source.source), fixture, source.filters.includePrereleases), eligible = new Set(scan.releases);
+    let best: { item: Record<string, unknown>; time: number } | undefined;
+    for (const page of record(fixture).pages as unknown[]) for (const raw of record(page).releases as unknown[]) {
+      const item = record(raw);
+      if (!eligible.has(positiveId(item.id))) continue;
+      const time = githubAnnounce.publicationDate(String(item.published_at)).getTime();
+      if (!best || time > best.time) best = { item, time };
+    }
+    if (!best) throw new BaselineError('Source has no eligible release to preview');
+    return githubAnnounce.text(source.source, best.item, source.displayName).content;
+  }
+  const files = [...curseforge.scanFiles(source.projectId, fixture, source.filters).values()];
+  if (!files.length) throw new BaselineError('Source has no eligible file to preview');
+  const latest = files.reduce((a, b) => githubAnnounce.publicationDate(b.fileDate).getTime() > githubAnnounce.publicationDate(a.fileDate).getTime() ? b : a);
+  if (latest.notes === undefined) throw new BaselineError('Latest file has no changelog to preview');
+  return curseforge.render(latest, { projectId: source.projectId, displayName: source.displayName, channel: source.channel, filters: source.filters, enabled: source.enabled }, latest.notes).content;
 }
