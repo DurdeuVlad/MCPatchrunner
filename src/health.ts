@@ -45,11 +45,13 @@ export async function withRetry<T>(work: () => Promise<T> | T, options: { maxAtt
 }
 
 const patterns = [/\bauthorization\b["']?\s*[=:]\s*(?:[A-Za-z]+\s+)?[^\s"',;]+/gi, /[A-Za-z0-9_-]{23,28}\.[A-Za-z0-9_-]{6,7}\.[A-Za-z0-9_-]{27,}/g, /\bBearer\s+\S+/gi, /\b(?:x-api-key|api[_-]?key|token|secret|password|authorization)\b["']?\s*[=:]\s*["']?[^\s"',;]+/gi];
-export function redact(text: string): string {
+/** Remove credential-like values without bounding the length. */
+export function scrub(text: string): string {
   let out = String(text);
   for (const pattern of patterns) out = out.replace(pattern, '[redacted]');
-  return out.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300);
+  return out;
 }
+export function redact(text: string): string { return scrub(text).replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300); }
 
 function schema(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS health_alerts (source_key TEXT NOT NULL, class TEXT NOT NULL, first_at REAL NOT NULL, last_at REAL NOT NULL,
