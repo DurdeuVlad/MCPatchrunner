@@ -1,0 +1,8 @@
+{
+  "projectId": "42",
+  "public": true,
+  "pages": [{ "next": null, "files": [
+    { "id": "100", "available": true, "type": "release", "loader": "fabric", "gameVersion": "1.21.1" },
+    { "id": "101", "available": true, "type": "beta", "loader": "fabric", "gameVersion": "1.21.1" }
+  ] }]
+}

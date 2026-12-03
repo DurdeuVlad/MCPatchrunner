@@ -4,11 +4,11 @@ import { setup, text, transaction, publicationDate } from './announce.js';
 
 export class ConfigError extends BaselineError {}
 const channelPattern = /^[1-9][0-9]{0,19}$/;
-function channelId(channel: string): string {
+export function channelId(channel: string): string {
   if (typeof channel !== 'string' || !channelPattern.test(channel)) throw new ConfigError('Invalid mock channel ID');
   return channel;
 }
-function displayName(name: string): string {
+export function displayName(name: string): string {
   if (typeof name !== 'string' || !name.trim() || name.length > 100 || /[\x00-\x1f\x7f]/.test(name) || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(name)) throw new ConfigError('Display name must be valid printable Unicode, 1–100 characters');
   return name.trim();
 }
