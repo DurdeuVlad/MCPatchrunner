@@ -114,10 +114,70 @@ export function inspectBinding(path: string, provider: Provider, owner: string, 
   } finally { db.close(); }
 }
 const tables = { github: { jobs: 'announcements', owner: 'repository', id: 'release_id' }, curseforge: { jobs: 'cf_announcements', owner: 'project_id', id: 'file_id' } } as const;
+type PairedCandidate = { provider: Provider; owner: string; id: bigint; channel: string; messageId: string; content: string };
+type EditPlan = { messageId: string; content: string };
+function tableExists(db: DatabaseSync, name: string): boolean {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
+}
+/** Already-sent counterpart jobs explicitly associated with this item. Late, missing or unconfirmed counterparts yield none. */
+function pairedCandidates(db: DatabaseSync, provider: Provider, owner: string, id: bigint): PairedCandidate[] {
+  if (!tableExists(db, 'release_associations')) return [];
+  const other: Provider = provider === 'github' ? 'curseforge' : 'github';
+  const t = tables[other];
+  if (!tableExists(db, t.jobs)) return [];
+  const pairs: { owner: string; id: bigint }[] = [];
+  if (provider === 'curseforge') {
+    const assoc = db.prepare('SELECT repository,release_id FROM release_associations WHERE project_id=? AND file_id=?');
+    assoc.setReadBigInts(true);
+    const row = assoc.get(owner, id);
+    if (row) pairs.push({ owner: String(row.repository), id: row.release_id as bigint });
+  } else {
+    const assoc = db.prepare('SELECT project_id,file_id FROM release_associations WHERE repository=? AND release_id=?');
+    assoc.setReadBigInts(true);
+    for (const row of assoc.all(owner, id)) pairs.push({ owner: String(row.project_id), id: row.file_id as bigint });
+  }
+  const out: PairedCandidate[] = [];
+  const query = db.prepare(`SELECT channel,state,message_id,content FROM ${t.jobs} WHERE ${t.owner}=? AND ${t.id}=?`);
+  for (const pair of pairs) {
+    const job = query.get(pair.owner, pair.id);
+    if (job && job.state === 'sent' && typeof job.message_id === 'string' && idPattern.test(job.message_id)) out.push({ provider: other, owner: pair.owner, id: pair.id, channel: String(job.channel), messageId: job.message_id, content: String(job.content) });
+  }
+  return out;
+}
+function mergeSchema(db: DatabaseSync): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS merge_claims (outbox_id TEXT NOT NULL, channel TEXT NOT NULL, message_id TEXT NOT NULL,
+    provider TEXT NOT NULL, owner TEXT NOT NULL, item_id INTEGER NOT NULL, PRIMARY KEY(outbox_id, channel, message_id));`);
+}
+/** One deterministic consolidation plan, or none when editing is not verifiably safe; callers then post separately.
+ *  A merge claim is recorded atomically with the job claim so concurrent or later deliveries never rewrite a message
+ *  that another job already consolidated or is consolidating; only the same job may retry an interrupted edit. */
+function planEdit(db: DatabaseSync, provider: Provider, owner: string, row: Job, sink: Sink): EditPlan | undefined {
+  if (typeof sink.edit !== 'function') return undefined;
+  const candidates = pairedCandidates(db, provider, owner, row.release_id);
+  if (candidates.length !== 1) return undefined;
+  const target = candidates[0]!;
+  if (target.channel !== row.channel) return undefined;
+  const binding = db.prepare('SELECT outbox_id,channel FROM mock_bindings WHERE provider=? AND owner=? AND item_id=?').get(target.provider, target.owner, target.id);
+  if (!binding || binding.outbox_id !== sink.outboxId || binding.channel !== target.channel) return undefined;
+  const githubContent = provider === 'github' ? row.content : target.content;
+  const curseforgeContent = provider === 'github' ? target.content : row.content;
+  const merged = `${githubContent}\n\n${curseforgeContent}`;
+  if (merged.length > 2000) return undefined;
+  const claim = db.prepare('SELECT provider,owner,item_id FROM merge_claims WHERE outbox_id=? AND channel=? AND message_id=?');
+  claim.setReadBigInts(true);
+  const existing = claim.get(sink.outboxId, target.channel, target.messageId);
+  if (existing) {
+    if (existing.provider !== provider || String(existing.owner) !== owner || existing.item_id !== row.release_id) return undefined;
+  } else {
+    db.prepare('INSERT INTO merge_claims VALUES (?,?,?,?,?,?)').run(sink.outboxId, target.channel, target.messageId, provider, owner, row.release_id);
+  }
+  return { messageId: target.messageId, content: merged };
+}
 /** Internal fixed-table policy shared by both mocked providers. */
 export function deliverShared(db: DatabaseSync, provider: Provider, owner: string, sink: Sink, now: number, isEnabled: () => boolean): string {
   const t = tables[provider];
   bindingSchema(db);
+  mergeSchema(db);
   if (sink.outboxId !== undefined && !uuidPattern.test(sink.outboxId)) throw new BaselineError('Invalid mock outbox identity');
   while (true) {
     const job = transaction(db, () => {
@@ -129,17 +189,34 @@ export function deliverShared(db: DatabaseSync, provider: Provider, owner: strin
       const binding = db.prepare('SELECT outbox_id,channel FROM mock_bindings WHERE provider=? AND owner=? AND item_id=?').get(provider, owner, row.release_id);
       if (binding && (binding.outbox_id !== sink.outboxId || binding.channel !== row.channel)) return { ...row, state: 'destination mismatch' };
       if (!binding && sink.outboxId) db.prepare('INSERT INTO mock_bindings VALUES (?,?,?,?,?)').run(provider, owner, row.release_id, sink.outboxId, row.channel);
+      const edit = planEdit(db, provider, owner, row, sink);
       db.prepare(`UPDATE ${t.jobs} SET state='inflight',reason=NULL WHERE ${t.owner}=? AND ${t.id}=? AND state='queued'`).run(owner,row.release_id);
-      return { ...row, state: 'claimed' };
+      return { ...row, state: 'claimed', edit };
     });
     if (!job) return 'complete';
     if (job.state !== 'claimed' || !('release_id' in job)) return `held: ${job.state}`;
-    let outcome: Outcome;
-    try { outcome = sink({ channel: job.channel, content: job.content, allowedMentions: { parse: [] } }); }
-    catch { return 'held: inflight'; }
-    if (outcome.state === 'sent' && !idPattern.test(outcome.messageId)) outcome = { state: 'ambiguous', reason: 'Invalid mock receipt' };
-    if (outcome.state === 'queued' && (!Number.isFinite(outcome.retryAt) || outcome.retryAt <= now)) outcome = { state: 'failed', reason: 'Invalid retry time' };
-    transaction(db, () => db.prepare(`UPDATE ${t.jobs} SET state=?,message_id=?,reason=?,retry_at=? WHERE ${t.owner}=? AND ${t.id}=? AND state='inflight'`).run(outcome.state, outcome.state === 'sent' ? outcome.messageId : null, 'reason' in outcome ? outcome.reason : null, outcome.state === 'queued' ? outcome.retryAt : 0, owner, job.release_id));
+    const plan = 'edit' in job ? job.edit as EditPlan | undefined : undefined;
+    let outcome: Outcome | null = null;
+    if (plan) {
+      try { outcome = sink.edit!(plan.messageId, { channel: job.channel, content: plan.content, allowedMentions: { parse: [] } }); }
+      catch (error) { if (!(error instanceof BaselineError)) return 'held: inflight'; }
+      if (outcome) {
+        if (outcome.state === 'sent' && (outcome.messageId !== plan.messageId || !idPattern.test(outcome.messageId))) outcome = { state: 'ambiguous', reason: 'Invalid mock edit receipt' };
+        if (outcome.state === 'queued' && (!Number.isFinite(outcome.retryAt) || outcome.retryAt <= now)) outcome = { state: 'failed', reason: 'Invalid retry time' };
+        if (outcome.state === 'failed') outcome = null;
+      }
+    }
+    const fellBack = plan !== undefined && outcome === null;
+    if (!outcome) {
+      try { outcome = sink({ channel: job.channel, content: job.content, allowedMentions: { parse: [] } }); }
+      catch { return 'held: inflight'; }
+      if (outcome.state === 'sent' && !idPattern.test(outcome.messageId)) outcome = { state: 'ambiguous', reason: 'Invalid mock receipt' };
+      if (outcome.state === 'queued' && (!Number.isFinite(outcome.retryAt) || outcome.retryAt <= now)) outcome = { state: 'failed', reason: 'Invalid retry time' };
+    }
+    transaction(db, () => {
+      db.prepare(`UPDATE ${t.jobs} SET state=?,message_id=?,reason=?,retry_at=? WHERE ${t.owner}=? AND ${t.id}=? AND state='inflight'`).run(outcome.state, outcome.state === 'sent' ? outcome.messageId : null, 'reason' in outcome ? outcome.reason : null, outcome.state === 'queued' ? outcome.retryAt : 0, owner, job.release_id);
+      if (plan && fellBack) db.prepare('DELETE FROM merge_claims WHERE outbox_id=? AND channel=? AND message_id=?').run(sink.outboxId, job.channel, plan.messageId);
+    });
     if (outcome.state !== 'sent') return `held: ${outcome.state}`;
   }
 }
