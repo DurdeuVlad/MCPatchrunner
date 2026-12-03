@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, test } from 'node:test';
 import { add, get, pause, resume } from '../dist/config.js';
-import { enqueue, deliver } from '../dist/announce.js';
+import { enqueue, deliver as deliverRaw } from '../dist/announce.js';
+const deliver=(path,source,sink,...rest)=>deliverRaw(path,source,Object.assign(sink,{outboxId:'00000000-0000-4000-8000-000000000001'}),...rest);
 
 const dirs=[];
 function temp(){const dir=mkdtempSync(join(tmpdir(),'mock-config-'));dirs.push(dir);return join(dir,'state.db');}

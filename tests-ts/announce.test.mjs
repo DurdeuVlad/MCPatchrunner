@@ -6,7 +6,10 @@ import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, test } from 'node:test';
 import { baseline } from '../dist/baseline.js';
-import { enqueue, deliver, resolve, retryFailed } from '../dist/announce.js';
+import { enqueue, deliver as deliverRaw, resolve as resolveRaw, retryFailed } from '../dist/announce.js';
+const TEST_OUTBOX='00000000-0000-4000-8000-000000000001';
+const deliver=(path,source,sink,...rest)=>deliverRaw(path,source,Object.assign(sink,{outboxId:TEST_OUTBOX}),...rest);
+const resolve=(path,source,id,resolution,stopped)=>resolveRaw(path,source,id,resolution,stopped,TEST_OUTBOX);
 const dirs=[]; function temp(){const dir=mkdtempSync(join(tmpdir(),'mcp-ann-'));dirs.push(dir);return dir;}
 afterEach(()=>{for(const dir of dirs.splice(0))rmSync(dir,{recursive:true,force:true});});
 const release=(id, extra={})=>({id:String(id),draft:false,prerelease:false,published_at:`2026-01-0${id}T00:00:00Z`,tag_name:`v${id}`,html_url:`https://github.com/owner/repo/releases/tag/v${id}`,name:`Version ${id}`,body:'Details',...extra});

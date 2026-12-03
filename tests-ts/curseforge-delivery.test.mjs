@@ -5,8 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, test } from 'node:test';
-import { add, pause, resume, enqueue, deliver, resolve, retryFailed, get } from '../dist/curseforge.js';
+import { add, pause, resume, enqueue, deliver as deliverRaw, resolve as resolveRaw, retryFailed, get } from '../dist/curseforge.js';
 
+const TEST_OUTBOX='00000000-0000-4000-8000-000000000001';
+const deliver=(path,source,sink,...rest)=>deliverRaw(path,source,Object.assign(sink,{outboxId:TEST_OUTBOX}),...rest);
+const resolve=(path,source,id,resolution,stopped)=>resolveRaw(path,source,id,resolution,stopped,TEST_OUTBOX);
 const dirs=[];
 function path() { const d=mkdtempSync(join(tmpdir(),'mcpatch-cfd-')); dirs.push(d); return join(d,'state.db'); }
 afterEach(()=>{ for(const d of dirs.splice(0)) rmSync(d,{recursive:true,force:true}); });
@@ -77,7 +80,7 @@ test('skip retains pending jobs and scan changes/transaction failures leave sour
 
 test('subprocess mock delivery survives restart',()=>{
  const p=path();create(p);enqueue(p,'42',()=>fixture(file(2)));
- const script=`import {deliver} from './dist/curseforge.js'; console.log(deliver(process.argv[1],'42',()=>({state:'sent',messageId:'55'})));`;
+ const script=`import {deliver} from './dist/curseforge.js'; console.log(deliver(process.argv[1],'42',Object.assign(()=>({state:'sent',messageId:'55'}),{outboxId:'00000000-0000-4000-8000-000000000001'})));`;
  const result=spawnSync(process.execPath,['--input-type=module','-e',script,p],{encoding:'utf8'});assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/complete/);assert.equal(jobs(p)[0].state,'sent');
 });
 

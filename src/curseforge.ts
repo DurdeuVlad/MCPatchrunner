@@ -172,8 +172,8 @@ export function deliver(path: string, id: string, sink: Sink, now = Date.now()/1
   const project = projectId(id), db = new DatabaseSync(path);
   try { schema(db); return deliverShared(db,'curseforge',project,sink,now,() => snapshot(db,project).source.enabled); } finally { db.close(); }
 }
-export function resolve(path: string, id: string, fileId: string, resolution: { delivered: string } | { retry: true }, workersStopped: boolean): void {
-  const db = new DatabaseSync(path); try { schema(db); resolveShared(db,'curseforge',projectId(id),positiveId(fileId),resolution,workersStopped); } finally { db.close(); }
+export function resolve(path: string, id: string, fileId: string, resolution: { delivered: string } | { retry: true }, workersStopped: boolean, selectedOutboxId?: string): void {
+  const db = new DatabaseSync(path); try { schema(db); resolveShared(db,'curseforge',projectId(id),positiveId(fileId),resolution,workersStopped,selectedOutboxId); } finally { db.close(); }
 }
 export function retryFailed(path: string, id: string): void {
   const db = new DatabaseSync(path); try { schema(db); retryFailedShared(db,'curseforge',projectId(id)); } finally { db.close(); }
