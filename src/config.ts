@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { BaselineError, positiveId, record, repositoryName, scanFixture, setupBaseline } from './baseline.js';
-import { setup, text, transaction, publicationDate } from './announce.js';
+import { setup, text, transaction, publicationDate, assertDestinationEditable } from './announce.js';
 
 export class ConfigError extends BaselineError {}
 const channelPattern = /^[1-9][0-9]{0,19}$/;
@@ -113,4 +113,16 @@ export function resume(path: string, source: string, readFixture: () => unknown,
 export function list(path: string): string[] {
   const db = new DatabaseSync(path);
   try { setupBaseline(db); setup(db); schema(db); return db.prepare('SELECT repository FROM sources ORDER BY repository').all().map(row => String(row.repository)); } finally { db.close(); }
+}
+export function edit(path: string, source: string, change: { displayName?: string; channel?: string }): void {
+  const repo = repositoryName(source), label = change.displayName === undefined ? undefined : displayName(change.displayName), destination = change.channel === undefined ? undefined : channelId(change.channel);
+  const db = new DatabaseSync(path);
+  try { setupBaseline(db); setup(db); schema(db); transaction(db, () => {
+    const dest = db.prepare('SELECT channel FROM destinations WHERE repository=?').get(repo);
+    if (!dest || typeof dest.channel !== 'string') throw new ConfigError('Source does not exist or has no destination');
+    ensureSettings(db, repo, dest.channel);
+    if (destination !== undefined && destination !== dest.channel) { assertDestinationEditable(db, 'github', repo); db.prepare('UPDATE destinations SET channel=? WHERE repository=?').run(destination, repo); }
+    if (label !== undefined) db.prepare('UPDATE source_settings SET display_name=? WHERE repository=?').run(label, repo);
+    db.prepare('UPDATE source_settings SET version=version+1 WHERE repository=?').run(repo);
+  }); } finally { db.close(); }
 }

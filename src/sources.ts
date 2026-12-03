@@ -121,3 +121,10 @@ export function previewSource(path: string, ref: unknown, readFixture: () => unk
   if (latest.notes === undefined) throw new BaselineError('Latest file has no changelog to preview');
   return curseforge.render(latest, { projectId: source.projectId, displayName: source.displayName, channel: source.channel, filters: source.filters, enabled: source.enabled }, latest.notes).content;
 }
+/** Edit only the display name and destination. Filters are not editable: changing them could surface historic items, so remove and re-add (with a fresh baseline) instead. */
+export function editSource(path: string, ref: unknown, change: unknown): SourceConfig {
+  const r = refOf(ref), c = exact(change, ['displayName', 'channel']) as { displayName?: string; channel?: string };
+  if (c.displayName === undefined && c.channel === undefined) throw new ConfigError('Provide displayName or channel to change');
+  if (r.provider === 'github') github.edit(path, r.source, c); else curseforge.edit(path, r.projectId, c);
+  return getSource(path, r);
+}

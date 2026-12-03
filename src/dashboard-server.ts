@@ -4,11 +4,17 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { isIP } from 'node:net';
 import { BaselineError } from './baseline.js';
 import { csrfValid, login, logout, session } from './dashboard-auth.js';
-import { listSources, pauseSource } from './sources.js';
+import { addSource, editSource, listSources, pauseSource, resumeSource, type SourceRef } from './sources.js';
+import { overview } from './overview.js';
 
-export type ServerOptions = { host?: string; port?: number; secureCookies?: boolean; acceptRemote?: boolean; now?: () => number; log?: (line: string) => void };
+export type ServerOptions = { host?: string; port?: number; secureCookies?: boolean; acceptRemote?: boolean; now?: () => number; log?: (line: string) => void; readFixture?: (ref: SourceRef) => unknown };
 const COOKIE = 'mcpr_session', MAX_BODY = 8192;
 
+function refFrom(spec: Record<string, unknown>): SourceRef {
+  if (spec?.provider === 'github') return { provider: 'github', source: String(spec.source) };
+  if (spec?.provider === 'curseforge') return { provider: 'curseforge', projectId: String(spec.projectId) };
+  throw new BaselineError("Source provider must be 'github' or 'curseforge'");
+}
 export function isPrivateHost(host: string): boolean {
   const h = host.replace(/^\[|\]$/g, '').toLowerCase();
   if (h === 'localhost') return true;
@@ -41,6 +47,11 @@ function send(res: ServerResponse, status: number, value: unknown, headers: Reco
 
 export function createDashboard(dbPath: string, options: ServerOptions = {}): Server {
   const now = options.now ?? (() => Date.now() / 1000), log = options.log ?? (() => {}), secure = options.secureCookies ? '; Secure' : '';
+  const fixtureFor = (ref: SourceRef) => {
+    const read = options.readFixture;
+    if (!read) throw Object.assign(new Error('Provider connections are not configured; nothing was changed'), { status: 501 });
+    return () => read(ref);
+  };
   return createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://local'), method = req.method ?? 'GET';
     void (async () => {
@@ -59,6 +70,17 @@ export function createDashboard(dbPath: string, options: ServerOptions = {}): Se
         if (url.pathname === '/api/logout' && method === 'POST') { logout(dbPath, cookieOf(req)); return send(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}` }); }
         if (url.pathname === '/api/sources' && method === 'GET') return send(res, 200, { sources: listSources(dbPath) });
         if (url.pathname === '/api/sources/pause' && method === 'POST') { pauseSource(dbPath, await body(req)); return send(res, 200, { ok: true }); }
+        if (url.pathname === '/api/overview' && method === 'GET') return send(res, 200, overview(dbPath));
+        if (url.pathname === '/api/sources' && method === 'POST') {
+          const spec = await body(req) as Record<string, unknown>, ref = refFrom(spec);
+          addSource(dbPath, spec, fixtureFor(ref)); return send(res, 201, { ok: true });
+        }
+        if (url.pathname === '/api/sources/edit' && method === 'POST') { const input = await body(req) as { ref?: unknown; change?: unknown }; return send(res, 200, { source: editSource(dbPath, input?.ref, input?.change) }); }
+        if (url.pathname === '/api/sources/resume' && method === 'POST') {
+          const input = await body(req) as { ref?: unknown; catchUp?: unknown; confirmBurst?: unknown }, ref = input?.ref as SourceRef;
+          const queued = resumeSource(dbPath, ref, fixtureFor(ref), { catchUp: input?.catchUp as boolean | undefined, confirmBurst: input?.confirmBurst as boolean | undefined });
+          return send(res, 200, { ok: true, queued });
+        }
         return send(res, 404, { error: 'Not found' });
       } catch (error) {
         const status = (error as { status?: number }).status ?? (error instanceof BaselineError ? 400 : 500);

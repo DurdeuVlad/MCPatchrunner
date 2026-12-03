@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
 import { positiveId, record, type RecordValue } from './baseline.js';
 import { channelId, ConfigError, displayName } from './config.js';
-import { transaction, publicationDate, deliverShared, resolveShared, retryFailedShared, type Sink } from './announce.js';
+import { transaction, publicationDate, assertDestinationEditable, deliverShared, resolveShared, retryFailedShared, type Sink } from './announce.js';
 import { captureEvidence, evidenceSchema, type FileEvidence } from './file-evidence.js';
 
 export type Filters = { types: ('release' | 'beta' | 'alpha')[]; loader?: string; gameVersion?: string };
@@ -335,4 +335,14 @@ export function resume(path: string, id: string, readFixture: () => unknown, opt
 export function list(path: string): string[] {
   const db = new DatabaseSync(path);
   try { schema(db); return db.prepare('SELECT project_id FROM cf_sources ORDER BY CAST(project_id AS INTEGER)').all().map(row => String(row.project_id)); } finally { db.close(); }
+}
+export function edit(path: string, id: string, change: { displayName?: string; channel?: string }): void {
+  const project = projectId(id), label = change.displayName === undefined ? undefined : displayName(change.displayName), destination = change.channel === undefined ? undefined : channelId(change.channel);
+  const db = new DatabaseSync(path);
+  try { schema(db); transaction(db, () => {
+    const current = snapshot(db, project).source;
+    if (destination !== undefined && destination !== current.channel) { assertDestinationEditable(db, 'curseforge', project); db.prepare('UPDATE cf_sources SET channel=? WHERE project_id=?').run(destination, project); }
+    if (label !== undefined) db.prepare('UPDATE cf_sources SET display_name=? WHERE project_id=?').run(label, project);
+    db.prepare('UPDATE cf_sources SET version=version+1 WHERE project_id=?').run(project);
+  }); } finally { db.close(); }
 }
