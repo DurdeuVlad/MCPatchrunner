@@ -128,3 +128,10 @@ export function editSource(path: string, ref: unknown, change: unknown): SourceC
   if (r.provider === 'github') github.edit(path, r.source, c); else curseforge.edit(path, r.projectId, c);
   return getSource(path, r);
 }
+/** Retry one failed announcement of a configured source (not ambiguous ones, which may already be posted). */
+export function retryAnnouncement(path: string, ref: unknown, itemId: unknown): void {
+  const r = refOf(ref), id = typeof itemId === 'string' && /^[1-9][0-9]{0,18}$/.test(itemId) ? BigInt(itemId) : undefined;
+  if (id === undefined) throw new ConfigError('Invalid announcement ID');
+  const source = getSource(path, r), db = new DatabaseSync(path);
+  try { githubAnnounce.retryJob(db, source.provider, source.provider === 'github' ? source.source : source.projectId, id); } finally { db.close(); }
+}

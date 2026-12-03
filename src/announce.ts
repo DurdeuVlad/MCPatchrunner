@@ -259,3 +259,10 @@ export function assertDestinationEditable(db: DatabaseSync, provider: Provider, 
   if (db.prepare(`SELECT 1 FROM ${t.jobs} WHERE ${t.owner}=? AND state IN ('queued','inflight','ambiguous')`).get(owner)) throw new BaselineError('Cannot change the destination while announcements are pending or uncertain');
   if (tableExists(db, 'source_pairs') && db.prepare(`SELECT 1 FROM source_pairs WHERE ${provider === 'github' ? 'repository' : 'project_id'}=?`).get(owner)) throw new BaselineError('Cannot change the destination of a paired source');
 }
+
+/** Requeue exactly one definitively failed job. Ambiguous, in-flight, queued and sent jobs are never touched. */
+export function retryJob(db: DatabaseSync, provider: Provider, owner: string, id: bigint): void {
+  const t = tables[provider];
+  const changed = transaction(db, () => db.prepare(`UPDATE ${t.jobs} SET state='queued',reason=NULL,retry_at=0 WHERE ${t.owner}=? AND ${t.id}=? AND state='failed'`).run(owner, id).changes);
+  if (changed !== 1) throw new BaselineError('Only a definitively failed announcement can be retried; uncertain sends need operator review');
+}

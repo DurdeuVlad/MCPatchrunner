@@ -6,8 +6,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { isIP } from 'node:net';
 import { BaselineError } from './baseline.js';
 import { csrfValid, login, logout, session } from './dashboard-auth.js';
-import { addSource, editSource, listSources, pauseSource, resumeSource, type SourceRef } from './sources.js';
-import { overview } from './overview.js';
+import { addSource, editSource, listSources, pauseSource, resumeSource, retryAnnouncement, type SourceRef } from './sources.js';
+import { announcements, overview } from './overview.js';
 
 export type ServerOptions = { host?: string; port?: number; secureCookies?: boolean; acceptRemote?: boolean; now?: () => number; log?: (line: string) => void; readFixture?: (ref: SourceRef) => unknown; staticDir?: string };
 const COOKIE = 'mcpr_session', MAX_BODY = 8192;
@@ -81,6 +81,8 @@ export function createDashboard(dbPath: string, options: ServerOptions = {}): Se
         if (url.pathname === '/api/sources' && method === 'GET') return send(res, 200, { sources: listSources(dbPath) });
         if (url.pathname === '/api/sources/pause' && method === 'POST') { pauseSource(dbPath, await body(req)); return send(res, 200, { ok: true }); }
         if (url.pathname === '/api/overview' && method === 'GET') return send(res, 200, overview(dbPath));
+        if (url.pathname === '/api/announcements' && method === 'GET') { const state = url.searchParams.get('state') ?? undefined; return send(res, 200, { announcements: announcements(dbPath, state === undefined ? {} : { state }) }); }
+        if (url.pathname === '/api/announcements/retry' && method === 'POST') { const input = await body(req) as { ref?: unknown; itemId?: unknown }; retryAnnouncement(dbPath, input?.ref, input?.itemId); return send(res, 200, { ok: true }); }
         if (url.pathname === '/api/sources' && method === 'POST') {
           const spec = await body(req) as Record<string, unknown>, ref = refFrom(spec);
           addSource(dbPath, spec, fixtureFor(ref)); return send(res, 201, { ok: true });

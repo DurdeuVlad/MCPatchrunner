@@ -6,6 +6,7 @@ export type Overview = {
   alerts: { sourceKey: string; kind: string; failures: number; message: string }[];
   recent: { provider: string; source: string; itemId: string; state: string; published: string; excerpt: string }[];
 };
+export type Announcement = { provider: 'github' | 'curseforge'; source: string; itemId: string; state: string; published: string; channel: string; excerpt: string; messageId: string | null; reason: string | null; retryable: boolean; needsReview: boolean };
 export class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }
 export const refOf = (s: Pick<Source, 'provider' | 'source' | 'projectId'>): Ref => s.provider === 'github' ? { provider: 'github', source: s.source! } : { provider: 'curseforge', projectId: s.projectId! };
 
@@ -23,6 +24,8 @@ export function createApi(fetchFn: typeof fetch = (input, init) => fetch(input, 
     async session() { try { csrf = (await call<{ csrfToken: string }>('/api/session')).csrfToken; return true; } catch (e) { if (e instanceof ApiError && e.status === 401) return false; throw e; } },
     async logout() { await call('/api/logout', 'POST', {}); csrf = ''; },
     overview: () => call<Overview>('/api/overview'),
+    announcements: async (state = '') => (await call<{ announcements: Announcement[] }>(`/api/announcements${state ? `?state=${encodeURIComponent(state)}` : ''}`)).announcements,
+    retry: (ref: Ref, itemId: string) => call('/api/announcements/retry', 'POST', { ref, itemId }),
     add: (spec: unknown) => call('/api/sources', 'POST', spec),
     edit: (ref: Ref, change: { displayName?: string; channel?: string }) => call('/api/sources/edit', 'POST', { ref, change }),
     pause: (ref: Ref) => call('/api/sources/pause', 'POST', ref),
