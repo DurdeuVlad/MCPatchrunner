@@ -14,7 +14,7 @@ try {
   else {
     if (!hasAdmin(db)) throw new Error('No admin account exists; run set-password first');
     const port = process.env.DASHBOARD_PORT === undefined ? undefined : Number(process.env.DASHBOARD_PORT);
-    const options = { ...(process.env.DASHBOARD_HOST ? { host: process.env.DASHBOARD_HOST } : {}), ...(port === undefined ? {} : { port }), acceptRemote: process.env.DASHBOARD_ACCEPT_REMOTE === '1', secureCookies: process.env.DASHBOARD_SECURE_COOKIES === '1' };
+    const options = { ...(process.env.DASHBOARD_HOST ? { host: process.env.DASHBOARD_HOST } : {}), ...(port === undefined ? {} : { port }), staticDir: process.env.DASHBOARD_STATIC_DIR ?? 'web-dist', acceptRemote: process.env.DASHBOARD_ACCEPT_REMOTE === '1', secureCookies: process.env.DASHBOARD_SECURE_COOKIES === '1' };
     const bound = await listen(createDashboard(db, options), options);
     console.log(`Dashboard listening on http://${bound.host}:${bound.port} (plain HTTP; use an HTTPS proxy for remote access)`);
   }

@@ -1,5 +1,7 @@
 /** Minimal dashboard HTTP API (node:http only). It speaks plain HTTP and never terminates TLS: for remote access put it behind an HTTPS reverse proxy or private
  *  access layer and set `secureCookies`. Binds to loopback unless a private address is chosen; any other address needs explicit `acceptRemote`. */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
 import { BaselineError } from './baseline.js';
@@ -7,8 +9,9 @@ import { csrfValid, login, logout, session } from './dashboard-auth.js';
 import { addSource, editSource, listSources, pauseSource, resumeSource, type SourceRef } from './sources.js';
 import { overview } from './overview.js';
 
-export type ServerOptions = { host?: string; port?: number; secureCookies?: boolean; acceptRemote?: boolean; now?: () => number; log?: (line: string) => void; readFixture?: (ref: SourceRef) => unknown };
+export type ServerOptions = { host?: string; port?: number; secureCookies?: boolean; acceptRemote?: boolean; now?: () => number; log?: (line: string) => void; readFixture?: (ref: SourceRef) => unknown; staticDir?: string };
 const COOKIE = 'mcpr_session', MAX_BODY = 8192;
+const ASSETS: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/index.html': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/app.css': ['app.css', 'text/css; charset=utf-8'] };
 
 function refFrom(spec: Record<string, unknown>): SourceRef {
   if (spec?.provider === 'github') return { provider: 'github', source: String(spec.source) };
@@ -62,6 +65,13 @@ export function createDashboard(dbPath: string, options: ServerOptions = {}): Se
           if (!result.ok) { log(`login ${result.reason}`); return send(res, result.reason === 'throttled' ? 429 : 401, { error: result.reason === 'throttled' ? 'Too many attempts; try later' : 'Invalid credentials' }, result.reason === 'throttled' ? { 'retry-after': String(result.retryAfter ?? 900) } : {}); }
           log('login ok');
           return send(res, 200, { csrfToken: result.csrf }, { 'set-cookie': `${COOKIE}=${result.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(result.expiresAt - now())}${secure}` });
+        }
+        const asset = ASSETS[url.pathname];
+        if (asset && options.staticDir && (method === 'GET' || method === 'HEAD')) {
+          let file: Buffer;
+          try { file = readFileSync(join(options.staticDir, asset[0])); } catch { return send(res, 404, { error: 'Not found' }); }
+          res.writeHead(200, { 'content-type': asset[1], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" });
+          return void res.end(method === 'HEAD' ? undefined : file);
         }
         const active = session(dbPath, cookieOf(req), now());
         if (!active) return send(res, 401, { error: 'Authentication required' });
