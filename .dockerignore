@@ -1,0 +1,12 @@
+.git
+node_modules
+dist
+web-dist
+*.db
+*.db-*
+tests
+tests-ts
+docs
+fixtures
+mcpatchrunner
+__pycache__

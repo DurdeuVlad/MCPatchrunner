@@ -168,3 +168,15 @@ test('the dashboard CLI refuses to serve without an admin or on a public address
   assert.equal(refused.status, 1); assert.match(refused.stderr, /non-private/);
   assert.equal(run(['bogus']).status, 1);
 });
+
+test('replacing the admin password is explicit, rotates the hash and ends every session', async () => {
+  const db = temp(); await setupAdmin(db, PASSWORD);
+  const first = await login(db, PASSWORD, 'c', 1);
+  await assert.rejects(setupAdmin(db, 'a brand new long password'), /already exists/);
+  await setupAdmin(db, 'a brand new long password', { replace: true });
+  assert.equal((await login(db, PASSWORD, 'c', 2)).ok, false);
+  assert.equal((await login(db, 'a brand new long password', 'c', 3)).ok, true);
+  const { session } = await import('../dist/dashboard-auth.js');
+  assert.equal(session(db, first.token, 3), null);
+  await assert.rejects(setupAdmin(db, 'short', { replace: true }), /Password must be/);
+});

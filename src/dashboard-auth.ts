@@ -39,12 +39,14 @@ export async function verifyPassword(password: string, stored: string): Promise<
 }
 let dummy: Promise<string> | undefined;
 
-/** Create the one admin account. Refuses to overwrite; there is intentionally no reset-by-default path. */
-export async function setupAdmin(path: string, password: unknown): Promise<void> {
+/** Create the one admin account. Refuses to overwrite unless `replace` is explicit; replacing rotates the password and ends every session. */
+export async function setupAdmin(path: string, password: unknown, options: { replace?: boolean } = {}): Promise<void> {
   const hash = await hashPassword(validatePassword(password)), db = open(path);
   try { transaction(db, () => {
-    if (db.prepare('SELECT 1 FROM admin_account').get()) throw new AuthError('Admin account already exists');
-    db.prepare('INSERT INTO admin_account(id,password_hash) VALUES (1,?)').run(hash);
+    const exists = db.prepare('SELECT 1 FROM admin_account').get();
+    if (exists && !options.replace) throw new AuthError('Admin account already exists');
+    db.prepare('INSERT INTO admin_account(id,password_hash) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET password_hash=excluded.password_hash').run(hash);
+    if (exists) db.exec('DELETE FROM admin_sessions; DELETE FROM login_throttle');
   }); } finally { db.close(); }
 }
 export function hasAdmin(path: string): boolean { const db = open(path); try { return !!db.prepare('SELECT 1 FROM admin_account').get(); } finally { db.close(); } }
