@@ -15,14 +15,16 @@ function candidate(value: string): string | null {
 }
 
 function canonicalSource(project: string, fileId: bigint, sourceUrl: string): string {
-  if (project !== positiveId(project).toString() || typeof fileId !== 'bigint' || fileId < 1n || fileId > 9223372036854775807n) throw new ConfigError('Invalid mock file identity');
+  const projectKey = positiveId(project);
+  if (project !== projectKey.toString() || projectKey > 4294967295n || typeof fileId !== 'bigint' || fileId < 1n || fileId > 4294967295n) throw new ConfigError('Invalid mock file identity');
   let source: URL;
   try { source = new URL(sourceUrl); } catch { throw new ConfigError('Invalid mock file link'); }
-  if (sourceUrl !== source.href || source.protocol !== 'https:' || source.host !== 'www.curseforge.com' || source.username || source.password || source.search || source.hash || source.pathname !== `/projects/${project}/files/${fileId}`) throw new ConfigError('Invalid mock file link');
+  const suffix = `/files/${fileId}`, base = source.pathname.endsWith(suffix) ? source.pathname.slice(0, -suffix.length) : '';
+  if (sourceUrl !== source.href || source.protocol !== 'https:' || source.host !== 'www.curseforge.com' || source.username || source.password || source.search || source.hash || !base || base.endsWith('/') || base.split('/').filter(Boolean).length < 3) throw new ConfigError('Invalid mock file link');
   return sourceUrl;
 }
 
-export function captureEvidence(project: string, fileId: bigint, sourceUrl: string, notes: unknown, supplied: unknown): FileEvidence {
+export function captureEvidence(project: string, fileId: bigint, sourceUrl: string, notes: unknown): FileEvidence {
   const invalid = (): FileEvidence => ({ sourceUrl, links: [], status: 'invalid', provenance: 'synthetic-html' });
   canonicalSource(project, fileId, sourceUrl);
   if (notes != null && typeof notes !== 'string') return invalid();
@@ -47,15 +49,6 @@ export function captureEvidence(project: string, fileId: bigint, sourceUrl: stri
     if ('childNodes' in node) pending.push(...node.childNodes);
   }
   if (bad) return invalid();
-  if (supplied !== undefined) {
-    if (!Array.isArray(supplied) || supplied.length > MAX_LINKS) return invalid();
-    const given = new Set<string>();
-    for (const v of supplied) { if (typeof v !== 'string') return invalid(); const link = candidate(v); if (!link) return invalid(); given.add(link); }
-    if (given.size !== links.size || [...given].some(link => !links.has(link))) {
-      const all = [...new Set([...links, ...given])].sort();
-      return all.length > MAX_LINKS ? invalid() : { sourceUrl, links: all, status: 'ambiguous', provenance: 'synthetic-html' };
-    }
-  }
   const found = [...links].sort();
   return { sourceUrl, links: found, status: found.length === 0 ? 'none' : found.length === 1 ? 'unique' : 'ambiguous', provenance: 'synthetic-html' };
 }

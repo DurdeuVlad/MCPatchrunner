@@ -1,15 +1,23 @@
-/** Synthetic local fixtures only; this is not a CurseForge API contract. */
+/** Offline adapter for fixture bundles whose nested responses mirror documented CurseForge Core envelopes. No HTTP is performed. */
 import { DatabaseSync } from 'node:sqlite';
 import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
-import { positiveId, record } from './baseline.js';
+import { positiveId, record, type RecordValue } from './baseline.js';
 import { channelId, ConfigError, displayName } from './config.js';
 import { transaction, publicationDate, deliverShared, resolveShared, retryFailedShared, type Sink } from './announce.js';
 import { captureEvidence, evidenceSchema, type FileEvidence } from './file-evidence.js';
 
 export type Filters = { types: ('release' | 'beta' | 'alpha')[]; loader?: string; gameVersion?: string };
 export type Source = { projectId: string; displayName: string; channel: string; filters: Filters; enabled: boolean };
+export type CoreFile = {
+  id: bigint; displayName: string; fileName: string; releaseType: Filters['types'][number]; fileStatus: number;
+  fileDate: string; gameVersions: string[]; downloadUrl: string; sourceUrl: string; isAvailable: boolean; notes?: string;
+};
 
-function projectId(id: string): string { return positiveId(id).toString(); }
+function projectId(id: string): string {
+  const parsed = positiveId(id);
+  if (parsed > 4294967295n) throw new ConfigError('Invalid mock project ID');
+  return parsed.toString();
+}
 function optionalFilter(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'string' || !value.trim() || value.length > 100 || /[\x00-\x1f\x7f]/.test(value) || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value)) throw new ConfigError('Invalid mock filter');
@@ -33,27 +41,120 @@ function schema(db: DatabaseSync): void {
   evidenceSchema(db);
 }
 
-/** Contiguous pages and explicit availability are mock conventions, not provider fields. */
-export function scan(project: string, value: unknown, filters: Filters): bigint[] {
-  const fixture = record(value), f = validateFilters(filters);
-  if (typeof fixture.projectId !== 'string' || projectId(fixture.projectId) !== project || fixture.public !== true) throw new ConfigError('Mock project is invalid or not public');
-  if (!Array.isArray(fixture.pages) || !fixture.pages.length) throw new ConfigError('Incomplete mock scan');
-  const unique = new Map<bigint, string>(), eligible = new Set<bigint>();
-  for (let i = 0; i < fixture.pages.length; i++) {
-    const page = record(fixture.pages[i]);
-    if (page.error !== undefined) throw new ConfigError('Mock page failed');
-    if (page.next !== (i + 1 < fixture.pages.length ? i + 2 : null) || !Array.isArray(page.files)) throw new ConfigError('Incomplete mock pagination');
-    for (const raw of page.files) {
-      const file = record(raw), id = positiveId(file.id);
-      if (typeof file.available !== 'boolean' || typeof file.type !== 'string' || !['release', 'beta', 'alpha'].includes(file.type)) throw new ConfigError('Invalid mock file');
-      const loader = optionalFilter(file.loader), gameVersion = optionalFilter(file.gameVersion);
-      const signature = JSON.stringify([file.available, file.type, loader ?? null, gameVersion ?? null]);
-      if (unique.has(id) && unique.get(id) !== signature) throw new ConfigError('Conflicting duplicate mock file');
-      unique.set(id, signature);
-      if (file.available && f.types.includes(file.type as Filters['types'][number]) && (!f.loader || f.loader === loader) && (!f.gameVersion || f.gameVersion === gameVersion)) eligible.add(id);
+function uint32(value: unknown, label: string): bigint {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 4294967295) throw new ConfigError(`Invalid mock ${label}`);
+  return BigInt(value);
+}
+function integer(value: unknown, label: string, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw new ConfigError(`Invalid mock ${label}`);
+  return value;
+}
+function printable(value: unknown, label: string, max: number): string {
+  if (typeof value !== 'string' || !value.trim() || value !== value.trim() || value.length > max || /[\x00-\x1f\x7f]/.test(value) || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value)) throw new ConfigError(`Invalid mock ${label}`);
+  return value;
+}
+function websiteUrl(value: unknown): string {
+  const input = printable(value, 'mod website URL', 1024), text = input.endsWith('/') ? input.slice(0, -1) : input;
+  let url: URL;
+  try { url = new URL(text); } catch { throw new ConfigError('Invalid mock mod website URL'); }
+  const segments = url.pathname.slice(1).split('/');
+  if (text !== url.href || url.protocol !== 'https:' || url.host !== 'www.curseforge.com' || url.username || url.password || url.search || url.hash || segments.length < 3 || segments.some(part => !part || part === '.' || part === '..')) throw new ConfigError('Invalid mock mod website URL');
+  return text;
+}
+function downloadUrl(value: unknown): string {
+  if (value === '') return '';
+  const text = printable(value, 'file download URL', 1024);
+  let url: URL;
+  try { url = new URL(text); } catch { throw new ConfigError('Invalid mock file download URL'); }
+  if (text !== url.href || url.protocol !== 'https:' || url.username || url.password || url.hash) throw new ConfigError('Invalid mock file download URL');
+  return text;
+}
+function gameVersions(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 32) throw new ConfigError('Invalid mock game versions');
+  const versions = value.map(item => printable(item, 'game version', 100));
+  if (new Set(versions).size !== versions.length || versions.join(', ').length > 300) throw new ConfigError('Invalid mock game versions');
+  return versions;
+}
+function changelogs(fixture: RecordValue): Map<bigint, string> {
+  const result = new Map<bigint, string>();
+  if (fixture.changelogs === undefined) return result;
+  const all = record(fixture.changelogs);
+  for (const [key, raw] of Object.entries(all)) {
+    if (!/^[1-9][0-9]{0,9}$/.test(key)) throw new ConfigError('Invalid mock changelog identity');
+    const envelope = record(raw);
+    if (typeof envelope.data !== 'string') throw new ConfigError('Mock changelog failed');
+    result.set(uint32(Number(key), 'changelog file ID'), envelope.data);
+  }
+  return result;
+}
+const releaseTypes = new Map<number, Filters['types'][number]>([[1, 'release'], [2, 'beta'], [3, 'alpha']]);
+const fileStatuses = new Set(Array.from({ length: 23 }, (_, index) => index + 1));
+function coreFile(raw: RecordValue, project: string, gameId: bigint, website: string, notes: Map<bigint, string>): CoreFile {
+  const id = uint32(raw.id, 'file ID');
+  if (uint32(raw.modId, 'file mod ID') !== BigInt(project) || uint32(raw.gameId, 'file game ID') !== gameId) throw new ConfigError('Mock project identity mismatch');
+  const releaseType = typeof raw.releaseType === 'number' ? releaseTypes.get(raw.releaseType) : undefined;
+  if (!releaseType || typeof raw.fileStatus !== 'number' || !fileStatuses.has(raw.fileStatus)) throw new ConfigError('Invalid mock file type or status');
+  const fileDate = printable(raw.fileDate, 'file date', 100);
+  publicationDate(fileDate);
+  const fileName = printable(raw.fileName, 'file name', 255);
+  if (/[\\/]/.test(fileName)) throw new ConfigError('Invalid mock file name');
+  if (typeof raw.isAvailable !== 'boolean') throw new ConfigError('Invalid mock file availability');
+  return {
+    id,
+    displayName: printable(raw.displayName, 'file display name', 200),
+    fileName,
+    releaseType,
+    fileStatus: raw.fileStatus,
+    fileDate,
+    gameVersions: gameVersions(raw.gameVersions),
+    downloadUrl: downloadUrl(raw.downloadUrl),
+    sourceUrl: `${website}/files/${id}`,
+    isAvailable: raw.isAvailable,
+    ...(notes.has(id) ? { notes: notes.get(id)! } : {})
+  };
+}
+/** Validate one offline bundle of Core-shaped mod, paginated-file and per-file changelog envelopes.
+ *  `fileStatus` is validated as documented data but never treated as proof of public visibility. */
+function normalize(project: string, value: unknown): Map<bigint, CoreFile> {
+  const fixture = record(value), modEnvelope = record(fixture.mod), mod = record(modEnvelope.data);
+  if (uint32(mod.id, 'mod ID') !== BigInt(project)) throw new ConfigError('Mock project identity mismatch');
+  const gameId = uint32(mod.gameId, 'mod game ID'), website = websiteUrl(record(mod.links).websiteUrl), notes = changelogs(fixture);
+  if (!Array.isArray(fixture.filePages) || !fixture.filePages.length) throw new ConfigError('Incomplete Core mock pagination');
+  const files = new Map<bigint, CoreFile>(), signatures = new Map<bigint, string>();
+  let expectedIndex = 0, expectedTotal = -1, expectedSize = -1;
+  for (let pageNumber = 0; pageNumber < fixture.filePages.length; pageNumber++) {
+    const envelope = record(fixture.filePages[pageNumber]);
+    if (!Array.isArray(envelope.data)) throw new ConfigError('Malformed Core mock envelope');
+    const pagination = record(envelope.pagination);
+    const index = integer(pagination.index, 'pagination index', 0, 10000), pageSize = integer(pagination.pageSize, 'pagination page size', 1, 50);
+    const resultCount = integer(pagination.resultCount, 'pagination result count', 0, 50), totalCount = integer(pagination.totalCount, 'pagination total count', 0, 10000);
+    if (index + pageSize > 10000 || resultCount !== envelope.data.length || resultCount > pageSize) throw new ConfigError('Malformed Core mock pagination');
+    if (expectedTotal === -1) expectedTotal = totalCount; else if (expectedTotal !== totalCount) throw new ConfigError('Inconsistent Core mock pagination');
+    if (expectedSize === -1) expectedSize = pageSize; else if (expectedSize !== pageSize) throw new ConfigError('Inconsistent Core mock pagination');
+    if (index !== expectedIndex) throw new ConfigError('Incomplete Core mock pagination');
+    if (resultCount === 0 && pageNumber + 1 < fixture.filePages.length) throw new ConfigError('Incomplete Core mock pagination');
+    expectedIndex += resultCount;
+    if (expectedIndex > expectedTotal || (expectedIndex === expectedTotal && pageNumber + 1 < fixture.filePages.length)) throw new ConfigError('Inconsistent Core mock pagination');
+    for (const raw of envelope.data) {
+      const file = coreFile(record(raw), project, gameId, website, notes);
+      const signature = JSON.stringify([file.isAvailable, file.displayName, file.fileName, file.releaseType, file.fileStatus, file.fileDate, [...file.gameVersions].sort(), file.downloadUrl, file.sourceUrl]);
+      if (files.has(file.id) && signatures.get(file.id) !== signature) throw new ConfigError('Conflicting duplicate mock file');
+      signatures.set(file.id, signature); files.set(file.id, file);
     }
   }
-  return [...eligible];
+  if (expectedIndex !== expectedTotal) throw new ConfigError('Incomplete Core mock pagination');
+  return files;
+}
+/** Return eligible files after validating the complete offline Core response bundle. */
+export function scanFiles(project: string, value: unknown, filters: Filters): Map<bigint, CoreFile> {
+  const f = validateFilters(filters), eligible = new Map<bigint, CoreFile>();
+  for (const [id, file] of normalize(project, value)) {
+    if (file.isAvailable && f.types.includes(file.releaseType) && (!f.loader || file.gameVersions.includes(f.loader)) && (!f.gameVersion || file.gameVersions.includes(f.gameVersion))) eligible.set(id, file);
+  }
+  return eligible;
+}
+export function scan(project: string, value: unknown, filters: Filters): bigint[] {
+  return [...scanFiles(project, value, filters).keys()];
 }
 function snapshot(db: DatabaseSync, id: string): { source: Source; version: bigint } {
   const query = db.prepare('SELECT display_name,channel,filters,enabled,version FROM cf_sources WHERE project_id=?'); query.setReadBigInts(true);
@@ -128,16 +229,16 @@ function htmlText(input: string): string {
   const text = output.join('').replace(/\n{3,}/g, '\n\n').trim();
   return truncated ? `${text}\nRelease notes were truncated before parsing; read the full file.` : text;
 }
-/** Render synthetic fields as inert plain text; never request a source link. */
-function render(project: string, file: Record<string, unknown>, source: Source): { published: string; content: string } {
-  const id = positiveId(file.id).toString();
-  if (typeof file.name !== 'string' || !file.name.trim() || typeof file.url !== 'string' || typeof file.publishedAt !== 'string' || (file.notes != null && typeof file.notes !== 'string')) throw new ConfigError('Invalid mock file details');
-  let url: URL; try { url = new URL(file.url); } catch { throw new ConfigError('Invalid mock file link'); }
-  if (file.url !== url.href || url.protocol !== 'https:' || url.host !== 'www.curseforge.com' || url.username || url.password || url.search || url.hash || url.pathname !== `/projects/${project}/files/${id}`) throw new ConfigError('Invalid mock file link');
-  const date = publicationDate(file.publishedAt);
-  const heading = `${source.displayName} — ${file.name.slice(0, 150)}\n`, suffix = `\nFull file: ${file.url}`;
+/** Render validated Core fields as inert plain text; links are never requested. */
+function render(file: CoreFile, source: Source, notesHtml: string): { published: string; content: string } {
+  const date = publicationDate(file.fileDate);
+  const heading = `${source.displayName} — ${file.displayName.slice(0, 150)}\n`;
+  const type = file.releaseType === 'release' ? '' : `Release type: ${file.releaseType}\n`;
+  const compatibility = file.gameVersions.length ? `Compatibility: ${file.gameVersions.join(', ')}\n` : '';
+  const download = file.downloadUrl ? `Download: ${file.downloadUrl}\n` : '';
+  const suffix = `\nFile: ${file.fileName.slice(0, 150)}\n${type}${compatibility}${download}Full file: ${file.sourceUrl}`;
   if (heading.length + suffix.length > 1850) throw new ConfigError('Mock file link or name is too long');
-  let notes = typeof file.notes === 'string' ? htmlText(file.notes) : '';
+  let notes = htmlText(notesHtml);
   if (!notes) notes = 'No release notes were provided.';
   const limit = 2000 - heading.length - suffix.length;
   if (notes.length > limit) {
@@ -157,29 +258,23 @@ function render(project: string, file: Record<string, unknown>, source: Source):
   }
   return { published: date.toISOString(), content: heading + notes + suffix };
 }
-function items(project: string, fixture: unknown, filters: Filters): Map<bigint, Record<string, unknown>> {
-  const eligible = new Set(scan(project, fixture, filters)), items = new Map<bigint, Record<string, unknown>>();
-  for (const page of record(fixture).pages as unknown[]) for (const raw of record(page).files as unknown[]) {
-    const file = record(raw), id = positiveId(file.id);
-    if (!eligible.has(id)) continue;
-    const old = items.get(id);
-    if (old && JSON.stringify(old) !== JSON.stringify(file)) throw new ConfigError('Conflicting duplicate mock file');
-    items.set(id, file);
-  }
-  return items;
-}
-function store(db: DatabaseSync, id: string, source: Source, files: Map<bigint, Record<string, unknown>>, cutoff?: number, now?: number, confirm = false): number {
+function store(db: DatabaseSync, id: string, source: Source, files: Map<bigint, CoreFile>, cutoff?: number, now?: number, confirm = false): number {
   const pending: { id: bigint; rendered: { published: string; content: string } | null; evidence: FileEvidence | null }[] = [];
   for (const [fileId, file] of files) {
     if (db.prepare('SELECT 1 FROM cf_seen_files WHERE project_id=? AND file_id=?').get(id, fileId)) continue;
     let rendered: { published: string; content: string } | null = null;
     if (cutoff !== undefined) {
-      if (typeof file.publishedAt !== 'string') throw new ConfigError('Invalid publication date');
-      const date = publicationDate(file.publishedAt).getTime();
+      const date = publicationDate(file.fileDate).getTime();
       if (now !== undefined && date > now) throw new ConfigError('Mock file publication time is in the future');
-      if (date >= cutoff) rendered = render(id, file, source);
-    } else rendered = render(id, file, source);
-    const evidence = rendered ? captureEvidence(id, fileId, file.url as string, file.notes, file.githubLinks) : null;
+      if (date >= cutoff) {
+        if (file.notes === undefined) throw new ConfigError('Mock changelog failed');
+        rendered = render(file, source, file.notes);
+      }
+    } else {
+      if (file.notes === undefined) throw new ConfigError('Mock changelog failed');
+      rendered = render(file, source, file.notes);
+    }
+    const evidence = rendered ? captureEvidence(id, fileId, file.sourceUrl, file.notes!) : null;
     pending.push({ id: fileId, rendered, evidence });
   }
   const queued = Number(db.prepare("SELECT COUNT(*) AS n FROM cf_announcements WHERE project_id=? AND state='queued'").get(id)!.n);
@@ -198,7 +293,7 @@ export function enqueue(path: string, id: string, readFixture: () => unknown): n
   const project = projectId(id), db = new DatabaseSync(path);
   try { schema(db); const before = snapshot(db, project);
     if (!before.source.enabled) throw new ConfigError('Mock project is paused');
-    const files = items(project, readFixture(), before.source.filters);
+    const files = scanFiles(project, readFixture(), before.source.filters);
     return transaction(db, () => { const current = snapshot(db,project);
       if (!current.source.enabled || current.version !== before.version) throw new ConfigError('Mock project state changed during scan; retry');
       return store(db,project,current.source,files);
@@ -221,7 +316,7 @@ export function resume(path: string, id: string, readFixture: () => unknown, opt
   const project = projectId(id), db = new DatabaseSync(path);
   try { schema(db); const before = snapshot(db,project);
     if (before.source.enabled) throw new ConfigError('Mock project must be paused');
-    const fixture = readFixture(), files = items(project,fixture,before.source.filters), now = options.now ?? Date.now();
+    const fixture = readFixture(), files = scanFiles(project,fixture,before.source.filters), now = options.now ?? Date.now();
     if (!Number.isFinite(now)) throw new ConfigError('Invalid current time');
     return transaction(db, () => { const current = snapshot(db,project);
       if (current.source.enabled || current.version !== before.version) throw new ConfigError('Mock project state changed during scan; retry');

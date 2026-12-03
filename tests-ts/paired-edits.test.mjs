@@ -9,16 +9,18 @@ import { add as addCurseForge, enqueue as cfEnqueue, deliver as cfDeliver, resol
 import { enqueue as ghEnqueue, deliver as ghDeliver } from '../dist/announce.js';
 import { pair, associate } from '../dist/associations.js';
 import { openOutbox } from '../dist/outbox.js';
+import { completeFixture, coreFile, fileUrl } from './cf-core-fixture.mjs';
 
 const dirs = [];
 function paths() { const dir = mkdtempSync(join(tmpdir(), 'mcpatch-paired-')); dirs.push(dir); return { db: join(dir, 'state.db'), out: join(dir, 'out.db'), dir }; }
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const url = tag => `https://github.com/owner/repo/releases/tag/${tag}`;
 const release = (id, tag, more = {}) => ({ id: String(id), draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z', tag_name: tag, html_url: url(tag), body: 'gh notes', ...more });
-const file = (id, links, more = {}) => ({ id: String(id), available: true, type: 'release', name: `File ${id}`, url: `https://www.curseforge.com/projects/42/files/${id}`, publishedAt: '2026-12-01T00:00:00Z', notes: '<p>cf notes</p>', githubLinks: links, ...more });
+const file = (id, links, more = {}) => coreFile(id, { displayName: `File ${id}`, changelog: '<p>cf notes</p>', changelogLinks: links, ...more });
 const gh = (...releases) => ({ repository: 'Owner/Repo', id: '9007199254740993', public: true, pages: [{ next: null, releases }] });
-const cf = (...files) => ({ projectId: '42', public: true, pages: [{ next: null, files }] });
-const bigR = '9007199254740995', bigF = '9007199254740996';
+const cfFor = (project, ...files) => completeFixture(project, [files]);
+const cf = (...files) => cfFor(42, ...files);
+const bigR = '9007199254740995', bigF = '4294967295';
 const ghBase = () => gh(release(1, 'v0')), cfBase = () => cf(file(1, null));
 const ghNew = () => gh(release(1, 'v0'), release(bigR, 'v1'));
 const cfNew = () => cf(file(1, null), file(bigF, [url('v1')]));
@@ -31,7 +33,7 @@ function messages(out) { const db = new DatabaseSync(out); try { return db.prepa
 function jobs(db, table) { const d = new DatabaseSync(db); try { const q = d.prepare(`SELECT state,message_id,content FROM ${table}`); q.setReadBigInts(true); return q.all(); } finally { d.close(); } }
 function linkOrder(content) {
   const releaseAt = content.indexOf('Full release: https://github.com/owner/repo/releases/tag/v1');
-  const fileAt = content.indexOf('Full file: https://www.curseforge.com/projects/42/files/9007199254740996');
+  const fileAt = content.indexOf(`Full file: ${fileUrl(42, bigF)}`);
   return releaseAt !== -1 && fileAt !== -1 && releaseAt < fileAt;
 }
 const noEdit = sink => Object.assign(m => sink(m), { outboxId: sink.outboxId });
@@ -246,7 +248,7 @@ test('a failed state confirmation after a successful edit leaves a reviewable in
 test('a second file of one release never rewrites an already consolidated message', () => {
   const { db, out } = paths(); configure(db);
   const ghBoth = () => gh(release(1, 'v0'), release(bigR, 'v1'));
-  const cfBoth = () => cf(file(1, null), file(bigF, [url('v1')]), file(2, [url('v1')], { name: 'File 2', publishedAt: '2026-12-02T00:00:00Z' }));
+  const cfBoth = () => cf(file(1, null), file(bigF, [url('v1')]), file(2, [url('v1')], { displayName: 'File 2', fileDate: '2026-12-02T00:00:00Z' }));
   ghEnqueue(db, 'owner/repo', '123', ghBoth());
   const box = openOutbox(out);
   assert.equal(ghDeliver(db, 'owner/repo', box.sink), 'complete');
@@ -259,9 +261,9 @@ test('a second file of one release never rewrites an already consolidated messag
   assert.equal(posts.length, 2);
   // the first file consolidated; the second posted separately rather than dropping the first file's content
   assert.ok(linkOrder(posts[0].content));
-  assert.ok(!posts[0].content.includes('projects/42/files/2\n') && !posts[0].content.endsWith('projects/42/files/2'));
+  assert.ok(!posts[0].content.includes(`${fileUrl(42, 2)}\n`) && !posts[0].content.endsWith(fileUrl(42, 2)));
   assert.match(posts[1].content, /File 2/);
-  assert.ok(posts[1].content.endsWith('Full file: https://www.curseforge.com/projects/42/files/2'));
+  assert.ok(posts[1].content.endsWith(`Full file: ${fileUrl(42, 2)}`));
   const rows = jobs(db, 'cf_announcements');
   assert.equal(rows.length, 2);
   assert.notEqual(rows[0].message_id, rows[1].message_id);
@@ -270,7 +272,7 @@ test('a second file of one release never rewrites an already consolidated messag
 test('two already posted paired files leave the later release separate instead of guessing a target', () => {
   const { db, out } = paths(); configure(db);
   const ghBoth = () => gh(release(1, 'v0'), release(bigR, 'v1'));
-  const cfBoth = () => cf(file(1, null), file(bigF, [url('v1')]), file(2, [url('v1')], { name: 'File 2' }));
+  const cfBoth = () => cf(file(1, null), file(bigF, [url('v1')]), file(2, [url('v1')], { displayName: 'File 2' }));
   cfEnqueue(db, '42', cfBoth);
   const box = openOutbox(out);
   assert.equal(cfDeliver(db, '42', box.sink), 'complete');
@@ -288,11 +290,11 @@ test('concurrent consolidation of one message across projects degrades to a sepa
   const { db, out } = paths();
   addGithub(db, 'owner/repo', 'GitHub', '123', false, ghBase);
   addCurseForge(db, '42', 'A', '123', { types: ['release'] }, cfBase);
-  addCurseForge(db, '43', 'B', '123', { types: ['release'] }, () => ({ projectId: '43', public: true, pages: [{ next: null, files: [{ id: '1', available: true, type: 'release' }] }] }));
+  addCurseForge(db, '43', 'B', '123', { types: ['release'] }, () => cfFor(43, coreFile(1, { modId: 43 })));
   pair(db, 'owner/repo', '42'); pair(db, 'owner/repo', '43');
-  const projectFile = (project, id, links) => ({ id: String(id), available: true, type: 'release', name: `P${project} File ${id}`, url: `https://www.curseforge.com/projects/${project}/files/${id}`, publishedAt: '2026-12-01T00:00:00Z', notes: `<p>notes ${project}</p>`, githubLinks: links });
+  const projectFile = (project, id, links) => coreFile(id, { modId: project, displayName: `P${project} File ${id}`, changelog: `<p>notes ${project}</p>`, changelogLinks: links });
   const cf42New = () => cf(file(1, null), projectFile(42, 2, [url('v1')]));
-  const cf43New = () => ({ projectId: '43', public: true, pages: [{ next: null, files: [{ id: '1', available: true, type: 'release' }, projectFile(43, 3, [url('v1')])] }] });
+  const cf43New = () => cfFor(43, coreFile(1, { modId: 43 }), projectFile(43, 3, [url('v1')]));
   ghEnqueue(db, 'owner/repo', '123', ghNew());
   const box = openOutbox(out);
   assert.equal(ghDeliver(db, 'owner/repo', box.sink), 'complete');
@@ -310,9 +312,9 @@ test('concurrent consolidation of one message across projects degrades to a sepa
   assert.equal(posts.length, 2);
   assert.match(posts[0].content, /notes 42/);
   assert.ok(!posts[0].content.includes('notes 43'));
-  assert.ok(posts[0].content.includes('projects/42/files/2'));
+  assert.ok(posts[0].content.includes(fileUrl(42, 2)));
   assert.match(posts[1].content, /notes 43/);
-  assert.ok(posts[1].content.endsWith('Full file: https://www.curseforge.com/projects/43/files/3'));
+  assert.ok(posts[1].content.endsWith(`Full file: ${fileUrl(43, 3)}`));
   const state = new DatabaseSync(db);
   assert.equal(state.prepare("SELECT message_id FROM cf_announcements WHERE project_id='42'").get().message_id, '1');
   assert.notEqual(state.prepare("SELECT message_id FROM cf_announcements WHERE project_id='43'").get().message_id, '1');
@@ -322,7 +324,7 @@ test('concurrent consolidation of one message across projects degrades to a sepa
 test('merged content over two thousand characters falls back to separate posts', () => {
   const { db, out } = paths(); configure(db);
   const longGh = () => gh(release(1, 'v0'), release(bigR, 'v1', { body: 'gh '.repeat(600) }));
-  const longCf = () => cf(file(1, null), file(bigF, [url('v1')], { notes: `<p>${'cf '.repeat(600)}</p>` }));
+  const longCf = () => cf(file(1, null), file(bigF, [url('v1')], { changelog: `<p>${'cf '.repeat(600)}</p>` }));
   ghEnqueue(db, 'owner/repo', '123', longGh());
   const box = openOutbox(out);
   assert.equal(ghDeliver(db, 'owner/repo', box.sink), 'complete');

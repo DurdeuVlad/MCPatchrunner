@@ -1,7 +1,12 @@
 {
-  "projectId": "42",
-  "public": true,
-  "pages": [{ "next": null, "files": [
-    { "id": "102", "available": true, "type": "release", "name": "Mock 1.1", "url": "https://www.curseforge.com/projects/42/files/102", "publishedAt": "2026-12-01T10:00:00Z", "notes": "<p>Mock release notes.</p>" }
-  ] }]
+  "mod": {
+    "data": { "id": 42, "gameId": 432, "name": "Example", "slug": "example", "links": { "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/example" } }
+  },
+  "filePages": [{
+    "data": [
+      { "id": 102, "gameId": 432, "modId": 42, "isAvailable": true, "displayName": "Example 1.1", "fileName": "example-1.1.jar", "releaseType": 1, "fileStatus": 4, "fileDate": "2026-12-01T10:00:00Z", "downloadUrl": "https://edge.forgecdn.net/files/42/102/example-1.1.jar", "gameVersions": ["1.21.1", "Fabric"] }
+    ],
+    "pagination": { "index": 0, "pageSize": 50, "resultCount": 1, "totalCount": 1 }
+  }],
+  "changelogs": { "102": { "data": "<p>Mock release notes.</p>" } }
 }

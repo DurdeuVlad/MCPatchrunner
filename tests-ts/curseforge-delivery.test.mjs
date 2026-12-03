@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, test } from 'node:test';
 import { add, pause, resume, enqueue, deliver as deliverRaw, resolve as resolveRaw, retryFailed, get } from '../dist/curseforge.js';
+import { completeFixture, coreFile, coreFixture, corePage, fileUrl } from './cf-core-fixture.mjs';
 
 const TEST_OUTBOX='00000000-0000-4000-8000-000000000001';
 const deliver=(path,source,sink,...rest)=>deliverRaw(path,source,Object.assign(sink,{outboxId:TEST_OUTBOX}),...rest);
@@ -13,32 +14,34 @@ const resolve=(path,source,id,resolution,stopped)=>resolveRaw(path,source,id,res
 const dirs=[];
 function path() { const d=mkdtempSync(join(tmpdir(),'mcpatch-cfd-')); dirs.push(d); return join(d,'state.db'); }
 afterEach(()=>{ for(const d of dirs.splice(0)) rmSync(d,{recursive:true,force:true}); });
-const file=(id,more={})=>({id:String(id),available:true,type:'release',name:`Version ${id}`,url:`https://www.curseforge.com/projects/42/files/${id}`,publishedAt:'2026-12-01T10:00:00Z',notes:'<p>Changes</p>',...more});
-const fixture=(...files)=>({projectId:'42',public:true,pages:[{next:null,files}]});
+const file=(id,more={})=>coreFile(id,more);
+const fixture=(...files)=>completeFixture('42',[files]);
 function create(p) { add(p,'42','Example','123456789012345678',{types:['release']},()=>fixture(file(1))); }
 function jobs(p) { const db=new DatabaseSync(p); try { const q=db.prepare('SELECT file_id,state,message_id,content FROM cf_announcements ORDER BY file_id'); q.setReadBigInts(true); return q.all(); } finally {db.close();} }
 const delivered=()=>({state:'sent',messageId:'987654321098765432'});
 
 test('enqueue and mock delivery preserve identity, order, mentions, and restart',()=>{
  const p=path(); create(p);
- assert.equal(enqueue(p,'42',()=>fixture(file(1),file('9007199254740995',{publishedAt:'2026-12-02T00:00:00Z'}),file(2))),2);
+ assert.equal(enqueue(p,'42',()=>fixture(file(1),file('4294967295',{fileDate:'2026-12-02T00:00:00Z'}),file(2))),2);
  const calls=[]; assert.equal(deliver(p,'42',m=>{calls.push(m);return delivered();}),'complete');
- assert.match(calls[0].content,/Version 2/); assert.match(calls[1].content,/Version 9007199254740995/);
+ assert.match(calls[0].content,/Version 2/); assert.match(calls[1].content,/Version 4294967295/);
  assert.deepEqual(calls[0].allowedMentions,{parse:[]}); assert.equal(calls[0].channel,'123456789012345678');
- assert.deepEqual(jobs(p).map(x=>[x.file_id,x.state,x.message_id]),[[2n,'sent','987654321098765432'],[9007199254740995n,'sent','987654321098765432']]);
+ assert.match(calls[0].content,/File: example-2\.jar/); assert.match(calls[0].content,/Compatibility: 1\.21\.1, fabric/);
+ assert.match(calls[0].content,/Download: https:\/\/edge\.forgecdn\.net\/files\/42\/2\/example-2\.jar/); assert.ok(calls[0].content.includes(fileUrl(42,2)));
+ assert.deepEqual(jobs(p).map(x=>[x.file_id,x.state,x.message_id]),[[2n,'sent','987654321098765432'],[4294967295n,'sent','987654321098765432']]);
  assert.equal(deliver(p,'42',()=>{throw Error('duplicate');}),'complete');
 });
 
 test('failed complete scan, unsafe link, invalid date, and duplicates roll back',()=>{
  const p=path();create(p);
- const bad=[{...fixture(file(2)),public:false}, {...fixture(file(2)),projectId:'43'}, {projectId:'42',public:true,pages:[{next:2,files:[file(2)]}]}, fixture(file(2),file(3,{url:'https://evil.example/projects/42/files/3'})), fixture(file(2),file(3,{publishedAt:'2026-02-31T00:00:00Z'})), fixture(file(2),file(2,{notes:'different'}))];
+ const bad=[{...fixture(file(2)),mod:{}}, completeFixture('43',[[file(2,{modId:43})]]), coreFixture('42',[corePage([file(2)],{totalCount:2})]), coreFixture('42',[corePage([file(2)])],{mod:{links:{websiteUrl:'https://evil.example/minecraft/mc-mods/project-42'}}}), fixture(file(2),file(3,{fileDate:'2026-02-31T00:00:00Z'})), fixture(file(2),file(2,{displayName:'different'})), fixture(file(2,{changelog:null})), coreFixture('42',[corePage([file(2)])],{changelogs:{2:{data:7}}})];
  for(const value of bad) assert.throws(()=>enqueue(p,'42',()=>value));
  assert.deepEqual(jobs(p),[]); const db=new DatabaseSync(p);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM cf_seen_files').get().n,1);db.close();
 });
 
 test('notes are inert plain text, mentions disabled, warning overflow explicit',()=>{
  const p=path();create(p);
- enqueue(p,'42',()=>fixture(file(2,{notes:'<script>bad()</script><p>Safe @everyone</p><style>secret</style>'}),file(3,{notes:'x'.repeat(2100)+'<h2>BREAKING changes</h2><p>Back up your data</p>'}),file(4,{notes:'WARNING '+ 'y'.repeat(2200)})));
+ enqueue(p,'42',()=>fixture(file(2,{changelog:'<script>bad()</script><p>Safe @everyone</p><style>secret</style>'}),file(3,{changelog:'x'.repeat(2100)+'<h2>BREAKING changes</h2><p>Back up your data</p>'}),file(4,{changelog:'WARNING '+ 'y'.repeat(2200)})));
  const calls=[];deliver(p,'42',m=>{calls.push(m);return delivered();});
  assert.match(calls[0].content,/Safe @everyone/);assert.doesNotMatch(calls[0].content,/bad\(\)|secret|<p>/);assert.deepEqual(calls[0].allowedMentions,{parse:[]});
  assert.match(calls[1].content,/BREAKING/);assert.match(calls[1].content,/Back up your data/);assert.match(calls[2].content,/warning text was omitted/);assert.ok(calls.every(m=>m.content.length<=2000));
@@ -63,7 +66,7 @@ test('interrupted send holds claim and blocks pause or another claim',()=>{
 
 test('catch-up is bounded, deduplicated and atomic with burst confirmation',()=>{
  const p=path(), now=Date.parse('2026-12-10T00:00:00Z');create(p);pause(p,'42');
- const recent=Array.from({length:6},(_,i)=>file(i+2,{publishedAt:'2026-12-09T00:00:00Z'})), old=file(8,{publishedAt:'2026-12-02T00:00:00Z'});
+ const recent=Array.from({length:6},(_,i)=>file(i+2,{fileDate:'2026-12-09T00:00:00Z'})), old=file(8,{fileDate:'2026-12-02T00:00:00Z'});
  assert.throws(()=>resume(p,'42',()=>fixture(...recent,old,recent[0]),{catchUp:true,now}),/confirm burst/);
  assert.equal(get(p,'42').enabled,false);assert.deepEqual(jobs(p),[]);
  assert.equal(resume(p,'42',()=>fixture(...recent,old,recent[0]),{catchUp:true,confirmBurst:true,now}),6);

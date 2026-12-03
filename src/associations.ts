@@ -1,10 +1,10 @@
-/** Persist explicit associations for synthetic source fixtures, without editing posts. */
+/** Persist explicit associations for offline source fixtures, without editing posts. */
 import { DatabaseSync } from 'node:sqlite';
 import { BaselineError, positiveId, record, repositoryName, scanFixture } from './baseline.js';
-import { scan, type Filters } from './curseforge.js';
+import { scanFiles, type Filters } from './curseforge.js';
 import { transaction } from './announce.js';
 import { canonicalGithubReleaseLink } from './github-link.js';
-import { evidenceSchema, readEvidence } from './file-evidence.js';
+import { captureEvidence, evidenceSchema, readEvidence } from './file-evidence.js';
 
 export type Evidence = { kind: 'link' } | { kind: 'captured' } | { kind: 'owner'; releaseId: string };
 type Sources = { githubId: bigint; prereleases: boolean; filters: Filters; channel: string };
@@ -65,7 +65,7 @@ function capturedRelease(db: DatabaseSync, repo: string, project: string, file: 
   return [...matches][0]!;
 }
 
-/** Inputs are complete local fixtures. `githubLinks` is a synthetic array, not a provider API field. */
+/** Inputs are complete local fixtures; link evidence comes from the separate Core-shaped HTML changelog. */
 export function associate(path: string, repository: string, projectId: string, fileId: string,
   readGithub: () => unknown, readCurseForge: () => unknown, evidence: Evidence): void {
   const repo = repositoryName(repository), project = positiveId(projectId).toString(), file = positiveId(fileId), db = new DatabaseSync(path);
@@ -77,16 +77,9 @@ export function associate(path: string, repository: string, projectId: string, f
     const gh = readGithub(), cf = readCurseForge();
     const releases = scanFixture(repo, gh, before.prereleases);
     if (releases.id !== before.githubId) throw new BaselineError('Repository identity changed');
-    const files = scan(project, cf, before.filters);
-    if (!files.includes(file)) throw new BaselineError('Mock file is not eligible');
-    let selectedFile: Record<string, unknown> | undefined;
-    for (const page of record(cf).pages as unknown[]) for (const raw of record(page).files as unknown[]) {
-      const item = record(raw);
-      if (positiveId(item.id) !== file) continue;
-      if (selectedFile && JSON.stringify(selectedFile) !== JSON.stringify(item)) throw new BaselineError('Conflicting duplicate mock file');
-      selectedFile = item;
-    }
-    if (!selectedFile) throw new BaselineError('Mock file is missing');
+    const files = scanFiles(project, cf, before.filters);
+    const selectedFile = files.get(file);
+    if (!selectedFile) throw new BaselineError('Mock file is not eligible');
     const eligible = new Set(releases.releases), byId = new Map<bigint, Record<string, unknown>>();
     for (const page of record(gh).pages as unknown[]) for (const raw of record(page).releases as unknown[]) {
       const item = record(raw), id = positiveId(item.id);
@@ -102,20 +95,15 @@ export function associate(path: string, repository: string, projectId: string, f
       if (!target) throw new BaselineError('Owner mapping is not an eligible mock release');
       url = releaseUrl(repo, target);
     } else if (evidence.kind === 'link') {
-      const rawLinks = selectedFile.githubLinks;
-      if (!Array.isArray(rawLinks) || rawLinks.length === 0 || rawLinks.some(link => typeof link !== 'string')) throw new BaselineError('Mock file has no exact release link');
-      const links = new Set<string>();
-      for (const raw of rawLinks) {
-        const canonical = canonicalGithubReleaseLink(raw as string);
-        if (!canonical) throw new BaselineError('Mock file has no exact release link');
-        links.add(canonical);
-      }
-      const matches = new Map<bigint, string>();
+      if (selectedFile.notes === undefined) throw new BaselineError('Mock file changelog is missing');
+      const extracted = captureEvidence(project, file, selectedFile.sourceUrl, selectedFile.notes);
+      if (extracted.status !== 'unique' || extracted.links.length !== 1) throw new BaselineError('Release link is missing or ambiguous');
+      const links = new Set(extracted.links), matches = new Map<bigint, string>();
       for (const [id, item] of byId) {
         const candidateUrl = releaseUrl(repo, item);
         if (links.has(candidateUrl)) matches.set(id, candidateUrl);
       }
-      if (matches.size !== 1 || links.size !== 1) throw new BaselineError('Release link is missing or ambiguous');
+      if (matches.size !== 1) throw new BaselineError('Release link is missing or ambiguous');
       [releaseId, url] = [...matches][0]!;
     } else if (evidence.kind !== 'captured') throw new BaselineError('Unsupported evidence');
     const storedKind = evidence.kind === 'captured' ? 'link' : evidence.kind;
