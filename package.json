@@ -11,6 +11,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.web.json",
     "test": "npm run build && node --test tests-ts/*.test.mjs",
     "baseline:mock": "node dist/cli.js",
+    "curseforge:mock": "node dist/curseforge-cli.js",
     "announce:mock": "node dist/announce-cli.js",
     "build:web": "node scripts/build-web.mjs",
     "serve:web": "esbuild --serve=127.0.0.1:8000 --servedir=web-dist"

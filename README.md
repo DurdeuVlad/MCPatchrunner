@@ -96,3 +96,15 @@ Run `npm ci`, `npm run typecheck`, `npm test`, `npm run build:web`, then `npm ru
 The TypeScript `src/config.ts` service stores a mock GitHub source's display name, destination, enabled state and prerelease filter in the same SQLite database as existing baselines and delivery jobs. `add` validates a local fixture and commits its complete baseline before enabling the source; `get` migrates existing source/destination records without changing release history. No credential is stored or returned.
 
 `pause` prevents new scans and delivery claims and refuses to pause while a mock send is in flight. `resume` defaults to marking newly observed releases seen without posting; explicit `catchUp` queues releases from the last seven days. More than five pending and new announcements require explicit `confirmBurst`. Failed scans and transactions leave the source paused. Existing pending and uncertain jobs are retained. The service has no user-facing configuration interface yet, and currently supports mocked GitHub sources only; mocked CurseForge remains future work.
+
+## Mock CurseForge delivery
+
+Synthetic fixture fields describe only this offline mock, not real provider behavior. The local outbox is a SQLite file; links are stored as text and are never requested. Example workflow (use a fixture with unseen files containing `name`, `url`, `publishedAt`, and optional HTML `notes`):
+
+```sh
+npm run build
+npm run curseforge:mock -- baseline 42 --db state.db --fixture fixtures/curseforge-example.json --channel 123
+npm run curseforge:mock -- announce 42 --db state.db --fixture fixtures/curseforge-new-example.json --channel 123 --outbox outbox.db
+```
+
+Uncertain or interrupted sends remain held for review; the service's scoped resolution requires the operator to stop other workers. Explicit catch-up is limited to seven days and requires confirmation for a burst over five. Message mentions are disabled. Long notes preserve recognized warnings when possible and indicate omissions; warning detection is heuristic.

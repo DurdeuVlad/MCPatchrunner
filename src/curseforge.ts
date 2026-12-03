@@ -2,7 +2,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { positiveId, record } from './baseline.js';
 import { channelId, ConfigError, displayName } from './config.js';
-import { transaction } from './announce.js';
+import { transaction, publicationDate, deliverShared, resolveShared, retryFailedShared, type Sink } from './announce.js';
 
 export type Filters = { types: ('release' | 'beta' | 'alpha')[]; loader?: string; gameVersion?: string };
 export type Source = { projectId: string; displayName: string; channel: string; filters: Filters; enabled: boolean };
@@ -23,7 +23,11 @@ function schema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS cf_sources (project_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, channel TEXT NOT NULL,
       filters TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), version INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS cf_seen_files (project_id TEXT NOT NULL REFERENCES cf_sources(project_id),
-      file_id INTEGER NOT NULL, PRIMARY KEY(project_id,file_id));`);
+      file_id INTEGER NOT NULL, PRIMARY KEY(project_id,file_id));
+    CREATE TABLE IF NOT EXISTS cf_announcements (project_id TEXT NOT NULL REFERENCES cf_sources(project_id), file_id INTEGER NOT NULL,
+      published TEXT NOT NULL, content TEXT NOT NULL, channel TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('queued','inflight','sent','ambiguous','failed')),
+      message_id TEXT, reason TEXT, retry_at REAL NOT NULL DEFAULT 0, PRIMARY KEY(project_id,file_id));`);
 }
 
 /** Contiguous pages and explicit availability are mock conventions, not provider fields. */
@@ -70,6 +74,7 @@ export function get(path: string, id: string): Source {
 export function pause(path: string, id: string): void {
   const project = projectId(id), db = new DatabaseSync(path);
   try { schema(db); transaction(db, () => {
+    if (db.prepare("SELECT 1 FROM cf_announcements WHERE project_id=? AND state='inflight'").get(project)) throw new ConfigError('Cannot pause while a send is in flight');
     const result = db.prepare('UPDATE cf_sources SET enabled=0,version=version+1 WHERE project_id=? AND enabled=1').run(project);
     if (result.changes !== 1) throw new ConfigError('Mock project is missing or already paused');
   }); } finally { db.close(); }
@@ -91,13 +96,107 @@ export function scanActive(path: string, id: string, readFixture: () => unknown)
     return result.files.filter(file => !seen.get(project, file));
   }); } finally { db.close(); }
 }
-/** Skip all missed eligible files after a complete, validated scan. */
-export function resume(path: string, id: string, readFixture: () => unknown): void {
-  const project = projectId(id), result = readScan(path, project, readFixture, false), db = new DatabaseSync(path);
-  try { schema(db); transaction(db, () => {
-    const current = snapshot(db, project);
-    if (current.source.enabled || current.version !== result.version) throw new ConfigError('Mock project state changed during scan; retry');
-    const insert = db.prepare('INSERT OR IGNORE INTO cf_seen_files VALUES (?,?)'); for (const file of result.files) insert.run(project, file);
-    db.prepare('UPDATE cf_sources SET enabled=1,version=version+1 WHERE project_id=?').run(project);
-  }); } finally { db.close(); }
+/** Render synthetic fields as inert plain text; never request a source link. */
+function render(project: string, file: Record<string, unknown>, source: Source): { published: string; content: string } {
+  const id = positiveId(file.id).toString();
+  if (typeof file.name !== 'string' || !file.name.trim() || typeof file.url !== 'string' || typeof file.publishedAt !== 'string' || (file.notes != null && typeof file.notes !== 'string')) throw new ConfigError('Invalid mock file details');
+  let url: URL; try { url = new URL(file.url); } catch { throw new ConfigError('Invalid mock file link'); }
+  if (url.protocol !== 'https:' || url.host !== 'www.curseforge.com' || url.username || url.password || url.search || url.hash || url.pathname !== `/projects/${project}/files/${id}`) throw new ConfigError('Invalid mock file link');
+  const date = publicationDate(file.publishedAt);
+  const heading = `${source.displayName} — ${file.name.slice(0, 150)}\n`, suffix = `\nFull file: ${file.url}`;
+  if (heading.length + suffix.length > 1850) throw new ConfigError('Mock file link or name is too long');
+  let notes = typeof file.notes === 'string' ? file.notes.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '').replace(/<(script|style)\b[^>]*>[\s\S]*$/gi, '').replace(/<\s*h[1-6]\b[^>]*>/gi, '\n## ').replace(/<\s*br\s*\/?\s*>/gi, '\n').replace(/<\/\s*(p|li|h[1-6])\s*>/gi, '\n').replace(/<[^>]*>/g, '').replace(/&(?:lt|gt|amp|quot|#39);/g, match => ({'&lt;':'<','&gt;':'>','&amp;':'&','&quot;':'"','&#39;':"'"}[match]!)).trim() : '';
+  if (!notes) notes = 'No release notes were provided.';
+  const limit = 2000 - heading.length - suffix.length;
+  if (notes.length > limit) {
+    const warnings: string[] = []; let section = false;
+    for (const line of notes.split(/\r?\n/)) {
+      const warning = /\b(breaking|upgrade|migration|warning|important)\b/i.test(line);
+      if (/^\s*#{1,6}\s+/.test(line)) section = warning;
+      if (warning || section) warnings.push(line.trim());
+    }
+    notes = 'Release notes are too long to display here; see the full file for all changes and warnings.';
+    const omission = '\nSome warning text was omitted; read the full file.';
+    for (const warning of warnings) {
+      const room = limit - notes.length - omission.length - 1;
+      if (warning.length > room) { notes += '\n' + warning.slice(0, Math.max(0, room - 1)) + '…' + omission; break; }
+      notes += '\n' + warning;
+    }
+  }
+  return { published: date.toISOString(), content: heading + notes + suffix };
+}
+function items(project: string, fixture: unknown, filters: Filters): Map<bigint, Record<string, unknown>> {
+  const eligible = new Set(scan(project, fixture, filters)), items = new Map<bigint, Record<string, unknown>>();
+  for (const page of record(fixture).pages as unknown[]) for (const raw of record(page).files as unknown[]) {
+    const file = record(raw), id = positiveId(file.id);
+    if (!eligible.has(id)) continue;
+    const old = items.get(id);
+    if (old && JSON.stringify(old) !== JSON.stringify(file)) throw new ConfigError('Conflicting duplicate mock file');
+    items.set(id, file);
+  }
+  return items;
+}
+function store(db: DatabaseSync, id: string, source: Source, files: Map<bigint, Record<string, unknown>>, cutoff?: number, now?: number, confirm = false): number {
+  const pending: { id: bigint; rendered: { published: string; content: string } | null }[] = [];
+  for (const [fileId, file] of files) {
+    if (db.prepare('SELECT 1 FROM cf_seen_files WHERE project_id=? AND file_id=?').get(id, fileId)) continue;
+    let rendered: { published: string; content: string } | null = null;
+    if (cutoff !== undefined) {
+      if (typeof file.publishedAt !== 'string') throw new ConfigError('Invalid publication date');
+      const date = publicationDate(file.publishedAt).getTime();
+      if (now !== undefined && date > now) throw new ConfigError('Mock file publication time is in the future');
+      if (date >= cutoff) rendered = render(id, file, source);
+    } else rendered = render(id, file, source);
+    pending.push({ id: fileId, rendered });
+  }
+  const queued = Number(db.prepare("SELECT COUNT(*) AS n FROM cf_announcements WHERE project_id=? AND state='queued'").get(id)!.n);
+  const count = pending.filter(x => x.rendered !== null).length;
+  if (now !== undefined && queued + count > 5 && !confirm) throw new ConfigError(`Resume would release ${queued + count} queued announcements; confirm burst`);
+  const seen = db.prepare('INSERT INTO cf_seen_files VALUES (?,?)');
+  const job = db.prepare("INSERT INTO cf_announcements(project_id,file_id,published,content,channel,state) VALUES (?,?,?,?,?,'queued')");
+  for (const item of pending) { seen.run(id,item.id); if (item.rendered) job.run(id,item.id,item.rendered.published,item.rendered.content,source.channel); }
+  return count;
+}
+export function enqueue(path: string, id: string, readFixture: () => unknown): number {
+  const project = projectId(id), db = new DatabaseSync(path);
+  try { schema(db); const before = snapshot(db, project);
+    if (!before.source.enabled) throw new ConfigError('Mock project is paused');
+    const files = items(project, readFixture(), before.source.filters);
+    return transaction(db, () => { const current = snapshot(db,project);
+      if (!current.source.enabled || current.version !== before.version) throw new ConfigError('Mock project state changed during scan; retry');
+      return store(db,project,current.source,files);
+    });
+  } finally { db.close(); }
+}
+export function deliver(path: string, id: string, sink: Sink, now = Date.now()/1000): string {
+  const project = projectId(id), db = new DatabaseSync(path);
+  try { schema(db); return deliverShared(db,'curseforge',project,sink,now,() => snapshot(db,project).source.enabled); } finally { db.close(); }
+}
+export function resolve(path: string, id: string, fileId: string, resolution: { delivered: string } | { retry: true }, workersStopped: boolean): void {
+  const db = new DatabaseSync(path); try { schema(db); resolveShared(db,'curseforge',projectId(id),positiveId(fileId),resolution,workersStopped); } finally { db.close(); }
+}
+export function retryFailed(path: string, id: string): void {
+  const db = new DatabaseSync(path); try { schema(db); retryFailedShared(db,'curseforge',projectId(id)); } finally { db.close(); }
+}
+/** Default skip preserves jobs; catch-up is explicit and bounded. */
+export function resume(path: string, id: string, readFixture: () => unknown, options: { catchUp?: boolean; confirmBurst?: boolean; now?: number } = {}): number {
+  if ((options.catchUp !== undefined && typeof options.catchUp !== 'boolean') || (options.confirmBurst !== undefined && typeof options.confirmBurst !== 'boolean')) throw new ConfigError('Resume options must be boolean');
+  const project = projectId(id), db = new DatabaseSync(path);
+  try { schema(db); const before = snapshot(db,project);
+    if (before.source.enabled) throw new ConfigError('Mock project must be paused');
+    const fixture = readFixture(), files = items(project,fixture,before.source.filters), now = options.now ?? Date.now();
+    if (!Number.isFinite(now)) throw new ConfigError('Invalid current time');
+    return transaction(db, () => { const current = snapshot(db,project);
+      if (current.source.enabled || current.version !== before.version) throw new ConfigError('Mock project state changed during scan; retry');
+      let count = 0;
+      if (options.catchUp) count = store(db,project,current.source,files,now - 7*86400000,now,options.confirmBurst);
+      else {
+        const queued = Number(db.prepare("SELECT COUNT(*) AS n FROM cf_announcements WHERE project_id=? AND state='queued'").get(project)!.n);
+        if (queued > 5 && !options.confirmBurst) throw new ConfigError(`Resume would release ${queued} queued announcements; confirm burst`);
+        const insert = db.prepare('INSERT OR IGNORE INTO cf_seen_files VALUES (?,?)'); for (const file of files.keys()) insert.run(project,file);
+      }
+      db.prepare('UPDATE cf_sources SET enabled=1,version=version+1 WHERE project_id=?').run(project);
+      return count;
+    });
+  } finally { db.close(); }
 }
