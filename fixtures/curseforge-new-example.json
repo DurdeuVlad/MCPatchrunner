@@ -1,0 +1,7 @@
+{
+  "projectId": "42",
+  "public": true,
+  "pages": [{ "next": null, "files": [
+    { "id": "102", "available": true, "type": "release", "name": "Mock 1.1", "url": "https://www.curseforge.com/projects/42/files/102", "publishedAt": "2026-12-01T10:00:00Z", "notes": "<p>Mock release notes.</p>" }
+  ] }]
+}

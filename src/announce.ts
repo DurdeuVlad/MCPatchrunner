@@ -101,45 +101,56 @@ export function enqueue(path: string, inputRepo: string, channel: string, fixtur
     });
   } finally { db.close(); }
 }
-export function deliver(path: string, inputRepo: string, sink: Sink, now = Date.now() / 1000): string {
-  const repo = repositoryName(inputRepo), db = new DatabaseSync(path);
-  try {
-    setup(db);
-    while (true) {
-      const job = transaction(db, () => {
-        const destination = db.prepare('SELECT channel FROM destinations WHERE repository=?').get(repo);
-        if (typeof destination?.channel !== 'string') throw new BaselineError('Source is unconfigured');
-        ensureSettings(db, repo, destination.channel);
-        const settings = settingsSnapshot(db, repo);
-        if (!settings.enabled) return { state: 'paused' };
-        const query = db.prepare("SELECT release_id,channel,content,state,retry_at FROM announcements WHERE repository=? AND state != 'sent' ORDER BY published,release_id LIMIT 1");
-        query.setReadBigInts(true); const row = query.get(repo) as Job | undefined;
-        if (!row || row.state !== 'queued' || row.retry_at > now) return row;
-        db.prepare("UPDATE announcements SET state='inflight',reason=NULL WHERE repository=? AND release_id=? AND state='queued'").run(repo,row.release_id);
-        return { ...row, state: 'claimed' };
-      });
-      if (!job) return 'complete';
-      if (job.state !== 'claimed' || !('release_id' in job)) return `held: ${job.state}`;
-      let outcome: Outcome;
-      try { outcome = sink({ channel: job.channel, content: job.content, allowedMentions: { parse: [] } }); }
-      catch { return 'held: inflight'; }
-      if (outcome.state === 'sent' && !idPattern.test(outcome.messageId)) outcome = { state: 'ambiguous', reason: 'Invalid mock receipt' };
-      if (outcome.state === 'queued' && (!Number.isFinite(outcome.retryAt) || outcome.retryAt <= now)) outcome = { state: 'failed', reason: 'Invalid retry time' };
-      transaction(db, () => db.prepare("UPDATE announcements SET state=?,message_id=?,reason=?,retry_at=? WHERE repository=? AND release_id=? AND state='inflight'").run(outcome.state, outcome.state === 'sent' ? outcome.messageId : null, 'reason' in outcome ? outcome.reason : null, outcome.state === 'queued' ? outcome.retryAt : 0, repo, job.release_id));
-      if (outcome.state !== 'sent') return `held: ${outcome.state}`;
-    }
-  } finally { db.close(); }
+type Provider = 'github' | 'curseforge';
+const tables = { github: { jobs: 'announcements', owner: 'repository', id: 'release_id' }, curseforge: { jobs: 'cf_announcements', owner: 'project_id', id: 'file_id' } } as const;
+/** Internal fixed-table policy shared by both mocked providers. */
+export function deliverShared(db: DatabaseSync, provider: Provider, owner: string, sink: Sink, now: number, isEnabled: () => boolean): string {
+  const t = tables[provider];
+  while (true) {
+    const job = transaction(db, () => {
+      if (!isEnabled()) return { state: 'paused' };
+      const query = db.prepare(`SELECT ${t.id} AS release_id,channel,content,state,retry_at FROM ${t.jobs} WHERE ${t.owner}=? AND state != 'sent' ORDER BY published,${t.id} LIMIT 1`);
+      query.setReadBigInts(true); const row = query.get(owner) as Job | undefined;
+      if (!row || row.state !== 'queued' || row.retry_at > now) return row;
+      db.prepare(`UPDATE ${t.jobs} SET state='inflight',reason=NULL WHERE ${t.owner}=? AND ${t.id}=? AND state='queued'`).run(owner,row.release_id);
+      return { ...row, state: 'claimed' };
+    });
+    if (!job) return 'complete';
+    if (job.state !== 'claimed' || !('release_id' in job)) return `held: ${job.state}`;
+    let outcome: Outcome;
+    try { outcome = sink({ channel: job.channel, content: job.content, allowedMentions: { parse: [] } }); }
+    catch { return 'held: inflight'; }
+    if (outcome.state === 'sent' && !idPattern.test(outcome.messageId)) outcome = { state: 'ambiguous', reason: 'Invalid mock receipt' };
+    if (outcome.state === 'queued' && (!Number.isFinite(outcome.retryAt) || outcome.retryAt <= now)) outcome = { state: 'failed', reason: 'Invalid retry time' };
+    transaction(db, () => db.prepare(`UPDATE ${t.jobs} SET state=?,message_id=?,reason=?,retry_at=? WHERE ${t.owner}=? AND ${t.id}=? AND state='inflight'`).run(outcome.state, outcome.state === 'sent' ? outcome.messageId : null, 'reason' in outcome ? outcome.reason : null, outcome.state === 'queued' ? outcome.retryAt : 0, owner, job.release_id));
+    if (outcome.state !== 'sent') return `held: ${outcome.state}`;
+  }
 }
-export function resolve(path: string, inputRepo: string, releaseId: string, resolution: { delivered: string } | { retry: true }, workersStopped: boolean): void {
-  const repo = repositoryName(inputRepo), id = positiveId(releaseId);
+export function resolveShared(db: DatabaseSync, provider: Provider, owner: string, id: bigint, resolution: { delivered: string } | { retry: true }, workersStopped: boolean): void {
   if (!workersStopped) throw new BaselineError('Stop other workers before resolving');
   if ('delivered' in resolution && !idPattern.test(resolution.delivered)) throw new BaselineError('Invalid message ID');
-  const db = new DatabaseSync(path);
-  try { setup(db); transaction(db, () => {
-    const updated = db.prepare("UPDATE announcements SET state=?,message_id=?,reason=?,retry_at=0 WHERE repository=? AND release_id=? AND state IN ('inflight','ambiguous')").run('retry' in resolution ? 'queued' : 'sent', 'delivered' in resolution ? resolution.delivered : null, 'Operator reviewed uncertain delivery', repo, id);
+  const t = tables[provider];
+  transaction(db, () => {
+    const updated = db.prepare(`UPDATE ${t.jobs} SET state=?,message_id=?,reason=?,retry_at=0 WHERE ${t.owner}=? AND ${t.id}=? AND state IN ('inflight','ambiguous')`).run('retry' in resolution ? 'queued' : 'sent', 'delivered' in resolution ? resolution.delivered : null, 'Operator reviewed uncertain delivery', owner, id);
     if (updated.changes !== 1) throw new BaselineError('No uncertain delivery to resolve');
+  });
+}
+export function retryFailedShared(db: DatabaseSync, provider: Provider, owner: string): void {
+  const t = tables[provider];
+  transaction(db, () => db.prepare(`UPDATE ${t.jobs} SET state='queued',reason=NULL,retry_at=0 WHERE ${t.owner}=? AND state='failed'`).run(owner));
+}
+export function deliver(path: string, inputRepo: string, sink: Sink, now = Date.now() / 1000): string {
+  const repo = repositoryName(inputRepo), db = new DatabaseSync(path);
+  try { setup(db); return deliverShared(db, 'github', repo, sink, now, () => {
+    const destination = db.prepare('SELECT channel FROM destinations WHERE repository=?').get(repo);
+    if (typeof destination?.channel !== 'string') throw new BaselineError('Source is unconfigured');
+    ensureSettings(db, repo, destination.channel);
+    return settingsSnapshot(db, repo).enabled;
   }); } finally { db.close(); }
 }
+export function resolve(path: string, inputRepo: string, releaseId: string, resolution: { delivered: string } | { retry: true }, workersStopped: boolean): void {
+  const db = new DatabaseSync(path); try { setup(db); resolveShared(db, 'github', repositoryName(inputRepo), positiveId(releaseId), resolution, workersStopped); } finally { db.close(); }
+}
 export function retryFailed(path: string, inputRepo: string): void {
-  const db = new DatabaseSync(path); try { setup(db); transaction(db, () => db.prepare("UPDATE announcements SET state='queued',reason=NULL,retry_at=0 WHERE repository=? AND state='failed'").run(repositoryName(inputRepo))); } finally { db.close(); }
+  const db = new DatabaseSync(path); try { setup(db); retryFailedShared(db, 'github', repositoryName(inputRepo)); } finally { db.close(); }
 }
