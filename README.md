@@ -108,3 +108,9 @@ npm run curseforge:mock -- announce 42 --db state.db --fixture fixtures/cursefor
 ```
 
 Uncertain or interrupted sends remain held for review; the service's scoped resolution requires the operator to stop other workers. Explicit catch-up is limited to seven days and requires confirmation for a burst over five. Message mentions are disabled. Long notes preserve recognized warnings when possible and indicate omissions; warning detection is heuristic.
+
+## Mock cross-platform associations
+
+The TypeScript `src/associations.ts` service explicitly pairs configured GitHub and synthetic CurseForge sources only when their destinations match. `pair` records the source pair; `associate` validates complete local fixtures and records either an owner-supplied release ID or an exact link in a file's synthetic `githubLinks` array. Multiple files can refer to one release; each file can have only one association. Ambiguous or conflicting evidence is rejected. IDs and evidence persist across restart.
+
+This slice only records associations. It does not merge posts, suppress separate announcements, read links from raw changelogs, or edit the mock outbox. Fixture fields do not describe the real CurseForge API; no links are requested.
