@@ -23,6 +23,14 @@ npm run baseline:mock -- example/project --db path/to/state.db --fixture fixture
 
 Fixtures use decimal strings for repository and release IDs so that values above JavaScript's safe integer range are not rounded. Each page contains releases and a 1-based `next` page, or `null` for the final page. The baseline and seen IDs are committed only after all pages pass validation. Add `--include-prereleases` to include prereleases. The SQLite schema is compatible with the earlier Python baseline; existing announcement jobs and delivery states are preserved. Back up your database before migrating it.
 
+## Synthetic CurseForge baseline
+
+The TypeScript service in `src/curseforge.ts` supports mock project configuration, baseline, pause and skip-resume. Its project and file IDs are stored separately from GitHub records; matching numeric IDs cannot collide. It does not deliver files or perform catch-up yet. Its `scanActive` operation reports unseen eligible IDs only while the project is enabled; it does not mark them seen or send announcements.
+
+`fixtures/curseforge-example.json` illustrates the synthetic contract: `projectId` and file `id` are decimal strings, `public` and each file's `available` are booleans, `type` is `release`, `beta` or `alpha`, and optional `loader` and `gameVersion` are strings. Pages have a 1-based `next` or `null`, and an `error` field simulates failure. Filters select one or more types and optionally exact loader or game-version values. Duplicate IDs with conflicting mock eligibility data fail the scan.
+
+These names and availability rules are invented for local testing and do not establish how the real CurseForge Core API or publication lifecycle behaves. No provider API or credentials are used. Mocked delivery, catch-up and user-facing configuration are future slices.
+
 ## Mock announcement delivery
 
 After creating the example baseline above, discover newer fixture releases and write simulated Discord messages to a local SQLite outbox:
