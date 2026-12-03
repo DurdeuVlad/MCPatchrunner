@@ -4,7 +4,8 @@ import { ensureSettings, settingsSnapshot } from './config.js';
 
 type Job = { release_id: bigint; channel: string; content: string; state: string; retry_at: number };
 export type Outcome = { state: 'sent'; messageId: string } | { state: 'queued'; retryAt: number } | { state: 'failed' | 'ambiguous'; reason: string };
-export type Sink = (message: { channel: string; content: string; allowedMentions: { parse: never[] } }) => Outcome;
+export type Sink = ((message: { channel: string; content: string; allowedMentions: { parse: never[] } }) => Outcome) & { outboxId: string };
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const idPattern = /^[1-9][0-9]{0,19}$/;
 export function setup(db: DatabaseSync) {
   db.exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
@@ -101,17 +102,32 @@ export function enqueue(path: string, inputRepo: string, channel: string, fixtur
     });
   } finally { db.close(); }
 }
-type Provider = 'github' | 'curseforge';
+export type Provider = 'github' | 'curseforge';
+function bindingSchema(db: DatabaseSync): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS mock_bindings (provider TEXT NOT NULL, owner TEXT NOT NULL, item_id INTEGER NOT NULL, outbox_id TEXT NOT NULL, channel TEXT NOT NULL, PRIMARY KEY(provider, owner, item_id));`);
+}
+export function inspectBinding(path: string, provider: Provider, owner: string, itemId: string): { outboxId: string; channel: string } | null {
+  const db = new DatabaseSync(path);
+  try { bindingSchema(db); const row = db.prepare('SELECT outbox_id,channel FROM mock_bindings WHERE provider=? AND owner=? AND item_id=?').get(provider, provider === 'github' ? repositoryName(owner) : positiveId(owner).toString(), positiveId(itemId));
+    return row ? { outboxId: String(row.outbox_id), channel: String(row.channel) } : null;
+  } finally { db.close(); }
+}
 const tables = { github: { jobs: 'announcements', owner: 'repository', id: 'release_id' }, curseforge: { jobs: 'cf_announcements', owner: 'project_id', id: 'file_id' } } as const;
 /** Internal fixed-table policy shared by both mocked providers. */
 export function deliverShared(db: DatabaseSync, provider: Provider, owner: string, sink: Sink, now: number, isEnabled: () => boolean): string {
   const t = tables[provider];
+  bindingSchema(db);
+  if (sink.outboxId !== undefined && !uuidPattern.test(sink.outboxId)) throw new BaselineError('Invalid mock outbox identity');
   while (true) {
     const job = transaction(db, () => {
       if (!isEnabled()) return { state: 'paused' };
       const query = db.prepare(`SELECT ${t.id} AS release_id,channel,content,state,retry_at FROM ${t.jobs} WHERE ${t.owner}=? AND state != 'sent' ORDER BY published,${t.id} LIMIT 1`);
       query.setReadBigInts(true); const row = query.get(owner) as Job | undefined;
       if (!row || row.state !== 'queued' || row.retry_at > now) return row;
+      if (!sink.outboxId) throw new BaselineError('Mock sink must provide a durable outbox identity');
+      const binding = db.prepare('SELECT outbox_id,channel FROM mock_bindings WHERE provider=? AND owner=? AND item_id=?').get(provider, owner, row.release_id);
+      if (binding && (binding.outbox_id !== sink.outboxId || binding.channel !== row.channel)) return { ...row, state: 'destination mismatch' };
+      if (!binding && sink.outboxId) db.prepare('INSERT INTO mock_bindings VALUES (?,?,?,?,?)').run(provider, owner, row.release_id, sink.outboxId, row.channel);
       db.prepare(`UPDATE ${t.jobs} SET state='inflight',reason=NULL WHERE ${t.owner}=? AND ${t.id}=? AND state='queued'`).run(owner,row.release_id);
       return { ...row, state: 'claimed' };
     });
@@ -126,11 +142,15 @@ export function deliverShared(db: DatabaseSync, provider: Provider, owner: strin
     if (outcome.state !== 'sent') return `held: ${outcome.state}`;
   }
 }
-export function resolveShared(db: DatabaseSync, provider: Provider, owner: string, id: bigint, resolution: { delivered: string } | { retry: true }, workersStopped: boolean): void {
+export function resolveShared(db: DatabaseSync, provider: Provider, owner: string, id: bigint, resolution: { delivered: string } | { retry: true }, workersStopped: boolean, selectedOutboxId?: string): void {
   if (!workersStopped) throw new BaselineError('Stop other workers before resolving');
   if ('delivered' in resolution && !idPattern.test(resolution.delivered)) throw new BaselineError('Invalid message ID');
   const t = tables[provider];
+  bindingSchema(db);
   transaction(db, () => {
+    const binding = db.prepare('SELECT outbox_id,channel FROM mock_bindings WHERE provider=? AND owner=? AND item_id=?').get(provider, owner, id);
+    const job = db.prepare(`SELECT channel FROM ${t.jobs} WHERE ${t.owner}=? AND ${t.id}=?`).get(owner, id);
+    if (binding && (binding.outbox_id !== selectedOutboxId || binding.channel !== job?.channel)) throw new BaselineError('Mock outbox or channel does not match the recorded claim');
     const updated = db.prepare(`UPDATE ${t.jobs} SET state=?,message_id=?,reason=?,retry_at=0 WHERE ${t.owner}=? AND ${t.id}=? AND state IN ('inflight','ambiguous')`).run('retry' in resolution ? 'queued' : 'sent', 'delivered' in resolution ? resolution.delivered : null, 'Operator reviewed uncertain delivery', owner, id);
     if (updated.changes !== 1) throw new BaselineError('No uncertain delivery to resolve');
   });
@@ -148,8 +168,8 @@ export function deliver(path: string, inputRepo: string, sink: Sink, now = Date.
     return settingsSnapshot(db, repo).enabled;
   }); } finally { db.close(); }
 }
-export function resolve(path: string, inputRepo: string, releaseId: string, resolution: { delivered: string } | { retry: true }, workersStopped: boolean): void {
-  const db = new DatabaseSync(path); try { setup(db); resolveShared(db, 'github', repositoryName(inputRepo), positiveId(releaseId), resolution, workersStopped); } finally { db.close(); }
+export function resolve(path: string, inputRepo: string, releaseId: string, resolution: { delivered: string } | { retry: true }, workersStopped: boolean, selectedOutboxId?: string): void {
+  const db = new DatabaseSync(path); try { setup(db); resolveShared(db, 'github', repositoryName(inputRepo), positiveId(releaseId), resolution, workersStopped, selectedOutboxId); } finally { db.close(); }
 }
 export function retryFailed(path: string, inputRepo: string): void {
   const db = new DatabaseSync(path); try { setup(db); retryFailedShared(db, 'github', repositoryName(inputRepo)); } finally { db.close(); }

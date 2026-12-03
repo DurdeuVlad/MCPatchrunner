@@ -114,3 +114,9 @@ Uncertain or interrupted sends remain held for review; the service's scoped reso
 The TypeScript `src/associations.ts` service explicitly pairs configured GitHub and synthetic CurseForge sources only when their destinations match. `pair` records the source pair; `associate` validates complete local fixtures and records either an owner-supplied release ID or an exact link in a file's synthetic `githubLinks` array. Multiple files can refer to one release; each file can have only one association. Ambiguous or conflicting evidence is rejected. IDs and evidence persist across restart.
 
 This slice only records associations. It does not merge posts, suppress separate announcements, read links from raw changelogs, or edit the mock outbox. Fixture fields do not describe the real CurseForge API; no links are requested.
+
+### Mock outbox identity
+
+Each local mock outbox receives a persistent UUID, which is stored with a claimed job before simulated delivery. Moving or renaming the outbox file keeps that identity. Use the same outbox when resolving a bound uncertain job; a different outbox is rejected even if its message IDs match. Inspect a binding with `inspectBinding` from `dist/announce.js`: pass the state database path, provider (`github` or `curseforge`), source identifier, and release/file ID. A `null` result is unbound, not proof of any destination. Existing sent or uncertain records are never silently bound.
+
+Copying an outbox also copies its UUID. Do not use divergent copies concurrently; they cannot be distinguished and must be reconciled before further use. These are local mock records, not real Discord receipts.
