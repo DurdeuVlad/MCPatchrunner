@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { after, before, test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import { setupAdmin } from '../dist/dashboard-auth.js';
@@ -42,13 +43,13 @@ const browserApi = () => {
   return createApi(async (path, init) => {
     inflight++;
     let res;
-    try { res = await fetch(base + path, { ...init, headers: { ...init.headers, ...(cookie ? { cookie } : {}) } }); } finally { setTimeout(() => inflight--, 0); }
+    try { const raw = await fetch(base + path, { ...init, headers: { ...init.headers, ...(cookie ? { cookie } : {}) } }); const text = await raw.text(); res = new Response(text, { status: raw.status, headers: raw.headers }); } finally { setTimeout(() => inflight--, 0); }
     const set = res.headers.get('set-cookie');
     if (set) cookie = /Max-Age=0/.test(set) ? '' : set.split(';')[0];
     return res;
   });
 };
-const settle = () => act(async () => { const pause = () => new Promise(r => setTimeout(r, 15)); await pause(); for (let i = 0; i < 400 && inflight > 0; i++) await pause(); await pause(); await pause(); });
+const settle = () => act(async () => { const pause = () => new Promise(r => setTimeout(r, 15)); for (let quiet = 0, i = 0; quiet < 6 && i < 600; i++) { await pause(); quiet = inflight > 0 ? 0 : quiet + 1; } });
 async function mount(api = browserApi()) {
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host); roots.push(root);
@@ -141,4 +142,31 @@ test('static assets are served with a strict CSP, only from an allowlist, and ne
   assert.equal((await fetch(`${base}/app.js`)).status, 200);
   for (const path of ['/package.json', '/../package.json', '/%2e%2e/package.json', '/app.js/../../package.json', '/web-dist/app.js']) assert.equal((await fetch(base + path)).status, 401, path);
   assert.equal((await fetch(`${base}/api/overview`)).status, 401);
+});
+
+const until = async cond => { for (let i = 0; i < 200 && !cond(); i++) await act(async () => { await new Promise(r => setTimeout(r, 25)); }); assert.ok(cond(), 'condition not reached'); };
+const jobState = id => { const h = new DatabaseSync(db); try { return h.prepare('SELECT state FROM announcements WHERE release_id=?').get(id).state; } finally { h.close(); } };
+test('the announcements panel redacts reasons, never offers retry for uncertain sends, and retries only after confirmation', async () => {
+  const handle = new DatabaseSync(db);
+  try {
+    handle.exec("UPDATE announcements SET state='failed',reason='Missing Access token=abc123' WHERE release_id=2");
+    handle.exec("UPDATE announcements SET state='ambiguous',reason='timeout' WHERE release_id=3");
+  } finally { handle.close(); }
+  const { host } = await mount(); await signIn(host);
+  const panel = () => host.querySelector('section[aria-label="Announcements"]');
+  await until(() => /Reason:/.test(panel()?.textContent ?? ''));
+  assert.match(panel().textContent, /Reason: Missing Access \[redacted\]/);
+  assert.doesNotMatch(panel().textContent, /abc123/);
+  assert.match(panel().textContent, /Outcome unknown: the post may already exist/);
+  const items = [...panel().querySelectorAll('li')];
+  const failed = items.find(li => /Reason: Missing Access/.test(li.textContent)), uncertain = items.find(li => /Outcome unknown/.test(li.textContent));
+  assert.equal([...uncertain.querySelectorAll('button')].some(b => /Retry/.test(b.textContent)), false);
+  await click(find(failed, 'button', 'Retry…'));
+  assert.match(panel().textContent, /This failed send will be queued again/);
+  assert.equal(jobState(2), 'failed');
+  await click(find(panel(), 'button', 'Confirm retry'));
+  assert.equal(jobState(2), 'queued');
+  await until(() => !/Reason: Missing Access/.test(panel().textContent));
+  await type(field(panel(), 'Show'), 'ambiguous');
+  await until(() => panel().querySelectorAll('li').length === 1);
 });
