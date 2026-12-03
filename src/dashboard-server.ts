@@ -1,0 +1,74 @@
+/** Minimal dashboard HTTP API (node:http only). It speaks plain HTTP and never terminates TLS: for remote access put it behind an HTTPS reverse proxy or private
+ *  access layer and set `secureCookies`. Binds to loopback unless a private address is chosen; any other address needs explicit `acceptRemote`. */
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { isIP } from 'node:net';
+import { BaselineError } from './baseline.js';
+import { csrfValid, login, logout, session } from './dashboard-auth.js';
+import { listSources, pauseSource } from './sources.js';
+
+export type ServerOptions = { host?: string; port?: number; secureCookies?: boolean; acceptRemote?: boolean; now?: () => number; log?: (line: string) => void };
+const COOKIE = 'mcpr_session', MAX_BODY = 8192;
+
+export function isPrivateHost(host: string): boolean {
+  const h = host.replace(/^\[|\]$/g, '').toLowerCase();
+  if (h === 'localhost') return true;
+  if (isIP(h) === 4) { const [a, b] = h.split('.').map(Number) as [number, number]; return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254); }
+  if (isIP(h) === 6) return h === '::1' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe[89ab][0-9a-f]:/.test(h);
+  return false;
+}
+/** Resolve the listen address; unspecified (0.0.0.0, ::) and public addresses are refused unless explicitly accepted. */
+export function resolveBind(options: Pick<ServerOptions, 'host' | 'port' | 'acceptRemote'>): { host: string; port: number } {
+  const host = options.host ?? '127.0.0.1', port = options.port ?? 8080;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid dashboard port');
+  if (!isPrivateHost(host) && !options.acceptRemote) throw new Error('Refusing to bind a non-private address; use a private address or set acceptRemote explicitly');
+  return { host, port };
+}
+
+const cookieOf = (req: IncomingMessage): string | undefined => {
+  for (const part of (req.headers.cookie ?? '').split(';')) { const [k, ...v] = part.trim().split('='); if (k === COOKIE) return v.join('='); }
+  return undefined;
+};
+async function body(req: IncomingMessage): Promise<unknown> {
+  if (!/^application\/json(;|$)/i.test(req.headers['content-type'] ?? '')) throw Object.assign(new Error('JSON required'), { status: 415 });
+  const chunks: Buffer[] = []; let size = 0;
+  for await (const chunk of req) { size += (chunk as Buffer).length; if (size > MAX_BODY) throw Object.assign(new Error('Body too large'), { status: 413 }); chunks.push(chunk as Buffer); }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw Object.assign(new Error('Invalid JSON'), { status: 400 }); }
+}
+function send(res: ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}): void {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', ...headers });
+  res.end(JSON.stringify(value));
+}
+
+export function createDashboard(dbPath: string, options: ServerOptions = {}): Server {
+  const now = options.now ?? (() => Date.now() / 1000), log = options.log ?? (() => {}), secure = options.secureCookies ? '; Secure' : '';
+  return createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://local'), method = req.method ?? 'GET';
+    void (async () => {
+      try {
+        if (url.pathname === '/api/login' && method === 'POST') {
+          const input = await body(req) as { password?: unknown } | null;
+          const result = await login(dbPath, input && typeof input === 'object' ? input.password : undefined, req.socket.remoteAddress ?? 'unknown', now());
+          if (!result.ok) { log(`login ${result.reason}`); return send(res, result.reason === 'throttled' ? 429 : 401, { error: result.reason === 'throttled' ? 'Too many attempts; try later' : 'Invalid credentials' }, result.reason === 'throttled' ? { 'retry-after': String(result.retryAfter ?? 900) } : {}); }
+          log('login ok');
+          return send(res, 200, { csrfToken: result.csrf }, { 'set-cookie': `${COOKIE}=${result.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(result.expiresAt - now())}${secure}` });
+        }
+        const active = session(dbPath, cookieOf(req), now());
+        if (!active) return send(res, 401, { error: 'Authentication required' });
+        if (method !== 'GET' && method !== 'HEAD' && !csrfValid(active.csrf, req.headers['x-csrf-token'])) return send(res, 403, { error: 'Invalid or missing CSRF token' });
+        if (url.pathname === '/api/session' && method === 'GET') return send(res, 200, { authenticated: true, csrfToken: active.csrf });
+        if (url.pathname === '/api/logout' && method === 'POST') { logout(dbPath, cookieOf(req)); return send(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure}` }); }
+        if (url.pathname === '/api/sources' && method === 'GET') return send(res, 200, { sources: listSources(dbPath) });
+        if (url.pathname === '/api/sources/pause' && method === 'POST') { pauseSource(dbPath, await body(req)); return send(res, 200, { ok: true }); }
+        return send(res, 404, { error: 'Not found' });
+      } catch (error) {
+        const status = (error as { status?: number }).status ?? (error instanceof BaselineError ? 400 : 500);
+        log(`request failed ${status}`);
+        send(res, status, { error: status === 500 ? 'Request failed' : (error as Error).message });
+      }
+    })();
+  });
+}
+export function listen(server: Server, options: ServerOptions = {}): Promise<{ host: string; port: number }> {
+  const bind = resolveBind(options);
+  return new Promise((resolve, reject) => { server.once('error', reject); server.listen(bind.port, bind.host, () => resolve({ host: bind.host, port: (server.address() as { port: number }).port })); });
+}
