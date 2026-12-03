@@ -1,8 +1,13 @@
 {
-  "projectId": "42",
-  "public": true,
-  "pages": [{ "next": null, "files": [
-    { "id": "100", "available": true, "type": "release", "loader": "fabric", "gameVersion": "1.21.1" },
-    { "id": "101", "available": true, "type": "beta", "loader": "fabric", "gameVersion": "1.21.1" }
-  ] }]
+  "mod": {
+    "data": { "id": 42, "gameId": 432, "name": "Example", "slug": "example", "links": { "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/example" } }
+  },
+  "filePages": [{
+    "data": [
+      { "id": 100, "gameId": 432, "modId": 42, "isAvailable": true, "displayName": "Example 1.0", "fileName": "example-1.0.jar", "releaseType": 1, "fileStatus": 4, "fileDate": "2026-11-01T10:00:00Z", "downloadUrl": "https://edge.forgecdn.net/files/42/100/example-1.0.jar", "gameVersions": ["1.21.1", "Fabric"] },
+      { "id": 101, "gameId": 432, "modId": 42, "isAvailable": true, "displayName": "Example 1.1 beta", "fileName": "example-1.1-beta.jar", "releaseType": 2, "fileStatus": 4, "fileDate": "2026-11-02T10:00:00Z", "downloadUrl": "https://edge.forgecdn.net/files/42/101/example-1.1-beta.jar", "gameVersions": ["1.21.1", "Fabric"] }
+    ],
+    "pagination": { "index": 0, "pageSize": 50, "resultCount": 2, "totalCount": 2 }
+  }],
+  "changelogs": {}
 }

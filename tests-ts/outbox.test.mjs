@@ -9,10 +9,11 @@ import { baseline } from '../dist/baseline.js';
 import { enqueue as ghEnqueue, deliver as ghDeliver, inspectBinding, resolve as ghResolve } from '../dist/announce.js';
 import { add as cfAdd, enqueue as cfEnqueue, deliver as cfDeliver } from '../dist/curseforge.js';
 import { openOutbox } from '../dist/outbox.js';
+import { completeFixture, coreFile } from './cf-core-fixture.mjs';
 const ghRelease=(id)=>({id:String(id),draft:false,prerelease:false,published_at:'2026-01-01T00:00:00Z',tag_name:`v${id}`,html_url:`https://github.com/owner/repo/releases/tag/v${id}`,body:'notes'});
 const gh=(...releases)=>({repository:'owner/repo',id:'9007199254740993',public:true,pages:[{releases,next:null}]});
-const cfFile=(id)=>({id:String(id),available:true,type:'release',name:'file',url:`https://www.curseforge.com/projects/42/files/${id}`,publishedAt:'2026-01-01T00:00:00Z',notes:'notes'});
-const cf=(...files)=>({projectId:'42',public:true,pages:[{files,next:null}]});
+const cfFile=(id)=>coreFile(id,{displayName:'file',changelog:'notes',fileDate:'2026-01-01T00:00:00Z'});
+const cf=(...files)=>completeFixture('42',[files]);
 function fixture(t) { const dir=mkdtempSync(join(tmpdir(),'mock-outbox-')); t.after(()=>rmSync(dir,{recursive:true,force:true})); return {dir,db:join(dir,'state.db')}; }
 
 test('both providers bind to one durable identity and survive outbox rename',t=>{
