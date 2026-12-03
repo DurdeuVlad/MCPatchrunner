@@ -3,11 +3,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { BaselineError, positiveId, record, repositoryName, scanFixture } from './baseline.js';
 import { scan, type Filters } from './curseforge.js';
 import { transaction } from './announce.js';
+import { canonicalGithubReleaseLink } from './github-link.js';
+import { evidenceSchema, readEvidence } from './file-evidence.js';
 
-export type Evidence = { kind: 'link' } | { kind: 'owner'; releaseId: string };
+export type Evidence = { kind: 'link' } | { kind: 'captured' } | { kind: 'owner'; releaseId: string };
 type Sources = { githubId: bigint; prereleases: boolean; filters: Filters; channel: string };
 
 function schema(db: DatabaseSync): void {
+  evidenceSchema(db);
   db.exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS source_pairs (
       project_id TEXT PRIMARY KEY REFERENCES cf_sources(project_id), repository TEXT NOT NULL REFERENCES sources(repository));
@@ -45,9 +48,21 @@ function releaseUrl(repo: string, item: Record<string, unknown>): string {
   let url: URL, tag: string;
   try { url = new URL(item.html_url); tag = decodeURIComponent(url.pathname.slice(`/${repo}/releases/tag/`.length)); }
   catch { throw new BaselineError('Invalid source URL'); }
-  if (url.protocol !== 'https:' || url.host !== 'github.com' || url.username || url.password || url.search || url.hash ||
-      !url.pathname.toLowerCase().startsWith(`/${repo}/releases/tag/`) || tag !== item.tag_name) throw new BaselineError('Invalid source URL');
-  return item.html_url;
+  const canonical = canonicalGithubReleaseLink(item.html_url);
+  if (!canonical || !url.pathname.toLowerCase().startsWith(`/${repo}/releases/tag/`) || tag !== item.tag_name) throw new BaselineError('Invalid source URL');
+  return canonical;
+}
+
+function capturedRelease(db: DatabaseSync, repo: string, project: string, file: bigint, byId: Map<bigint, Record<string, unknown>>): [bigint, string] {
+  const stored = readEvidence(db, project, file);
+  if (!stored || stored.status !== 'unique' || stored.links.length !== 1) throw new BaselineError('Captured file evidence is missing or not unique');
+  const wanted = stored.links[0]!, matches = new Map<bigint, string>();
+  for (const [id, item] of byId) {
+    const candidateUrl = releaseUrl(repo, item);
+    if (candidateUrl === wanted) matches.set(id, candidateUrl);
+  }
+  if (matches.size !== 1) throw new BaselineError('Captured file evidence is missing or ambiguous');
+  return [...matches][0]!;
 }
 
 /** Inputs are complete local fixtures. `githubLinks` is a synthetic array, not a provider API field. */
@@ -80,31 +95,41 @@ export function associate(path: string, repository: string, projectId: string, f
       if (previous && JSON.stringify(previous) !== JSON.stringify(item)) throw new BaselineError('Conflicting duplicate release');
       byId.set(id, item);
     }
-    let releaseId: bigint, url: string;
+    let releaseId: bigint | undefined, url: string | undefined;
     if (evidence.kind === 'owner') {
       releaseId = positiveId(evidence.releaseId);
       const target = byId.get(releaseId);
       if (!target) throw new BaselineError('Owner mapping is not an eligible mock release');
       url = releaseUrl(repo, target);
     } else if (evidence.kind === 'link') {
-      const links = selectedFile.githubLinks;
-      if (!Array.isArray(links) || links.length === 0 || links.some(link => typeof link !== 'string')) throw new BaselineError('Mock file has no exact release link');
+      const rawLinks = selectedFile.githubLinks;
+      if (!Array.isArray(rawLinks) || rawLinks.length === 0 || rawLinks.some(link => typeof link !== 'string')) throw new BaselineError('Mock file has no exact release link');
+      const links = new Set<string>();
+      for (const raw of rawLinks) {
+        const canonical = canonicalGithubReleaseLink(raw as string);
+        if (!canonical) throw new BaselineError('Mock file has no exact release link');
+        links.add(canonical);
+      }
       const matches = new Map<bigint, string>();
       for (const [id, item] of byId) {
-        if (typeof item.html_url !== 'string' || !links.includes(item.html_url)) continue;
-        matches.set(id, releaseUrl(repo, item));
+        const candidateUrl = releaseUrl(repo, item);
+        if (links.has(candidateUrl)) matches.set(id, candidateUrl);
       }
-      if (matches.size !== 1 || links.some(link => ![...matches.values()].includes(link as string))) throw new BaselineError('Release link is missing or ambiguous');
+      if (matches.size !== 1 || links.size !== 1) throw new BaselineError('Release link is missing or ambiguous');
       [releaseId, url] = [...matches][0]!;
-    } else throw new BaselineError('Unsupported evidence');
+    } else if (evidence.kind !== 'captured') throw new BaselineError('Unsupported evidence');
+    const storedKind = evidence.kind === 'captured' ? 'link' : evidence.kind;
     transaction(db, () => {
       const current = sources(db, repo, project);
       const currentPair = db.prepare('SELECT repository FROM source_pairs WHERE project_id=?').get(project);
       if (currentPair?.repository !== repo || current.githubId !== before.githubId || current.prereleases !== before.prereleases || current.channel !== before.channel || JSON.stringify(current.filters) !== JSON.stringify(before.filters)) throw new BaselineError('Source configuration changed; retry');
+      if (evidence.kind === 'captured') [releaseId, url] = capturedRelease(db, repo, project, file, byId);
+      if (releaseId === undefined || url === undefined) throw new BaselineError('Unsupported evidence');
       const existing = db.prepare('SELECT repository,release_id,evidence_kind,evidence_url FROM release_associations WHERE project_id=? AND file_id=?');
       existing.setReadBigInts(true); const row = existing.get(project, file);
-      if (row && (row.repository !== repo || row.release_id !== releaseId || row.evidence_kind !== evidence.kind || row.evidence_url !== url)) throw new BaselineError('Mock file already has a conflicting association');
-      db.prepare('INSERT OR IGNORE INTO release_associations VALUES (?,?,?,?,?,?)').run(project, file, repo, releaseId, evidence.kind, url);
+      const existingUrl = typeof row?.evidence_url === 'string' ? canonicalGithubReleaseLink(row.evidence_url) ?? row.evidence_url : row?.evidence_url;
+      if (row && (row.repository !== repo || row.release_id !== releaseId || row.evidence_kind !== storedKind || existingUrl !== url)) throw new BaselineError('Mock file already has a conflicting association');
+      db.prepare('INSERT OR IGNORE INTO release_associations VALUES (?,?,?,?,?,?)').run(project, file, repo, releaseId, storedKind, url);
     });
   } finally { db.close(); }
 }

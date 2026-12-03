@@ -2,20 +2,16 @@ import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
 import { DatabaseSync } from 'node:sqlite';
 import { positiveId } from './baseline.js';
 import { ConfigError } from './config.js';
+import { canonicalGithubReleaseLink } from './github-link.js';
 
 export type FileEvidence = { sourceUrl: string; links: string[]; status: 'none' | 'unique' | 'ambiguous' | 'invalid'; provenance: 'synthetic-html' };
 const MAX_BYTES = 65536, MAX_LINKS = 32, MAX_URL_BYTES = 2048;
 
 /** Candidates are never fetched; exact release identity is verified by the later association step. */
 function candidate(value: string): string | null {
-  if (value.includes('?') || value.includes('#') || Buffer.byteLength(value, 'utf8') > MAX_URL_BYTES) return null;
-  try {
-    const u = new URL(value);
-    const match = /^\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]+)\/releases\/tag\/(.+)$/.exec(u.pathname);
-    if (u.protocol !== 'https:' || u.host !== 'github.com' || u.username || u.password || u.search || u.hash || !match || ['.', '..'].includes(match[2]!)) return null;
-    const canonical = `https://github.com/${match[1]!.toLowerCase()}/${match[2]!.toLowerCase()}/releases/tag/${match[3]!}`;
-    return Buffer.byteLength(canonical, 'utf8') <= MAX_URL_BYTES ? canonical : null;
-  } catch { return null; }
+  if (Buffer.byteLength(value, 'utf8') > MAX_URL_BYTES) return null;
+  const canonical = canonicalGithubReleaseLink(value);
+  return canonical && Buffer.byteLength(canonical, 'utf8') <= MAX_URL_BYTES ? canonical : null;
 }
 
 function canonicalSource(project: string, fileId: bigint, sourceUrl: string): string {
@@ -79,11 +75,15 @@ function storedEvidence(row: Record<string, unknown>, project: string, fileId: b
   if (new Set(links).size !== links.length || links.some((link, index) => index > 0 && links[index - 1]! >= link) || ((status === 'none' || status === 'invalid') && links.length !== 0) || (status === 'unique' && links.length !== 1) || (status === 'ambiguous' && links.length === 0)) throw new ConfigError('Stored mock evidence is invalid');
   return { sourceUrl: canonicalSource(project, fileId, row.source_url), links, status, provenance: 'synthetic-html' };
 }
+/** Read one stored row on an existing connection, failing closed if any persisted invariant is corrupt. */
+export function readEvidence(db: DatabaseSync, project: string, fileId: bigint): FileEvidence | null {
+  const row = db.prepare('SELECT source_url,candidate_links,status,provenance FROM cf_file_evidence WHERE project_id=? AND file_id=?').get(project,fileId);
+  return row ? storedEvidence(row, project, fileId) : null;
+}
 export function inspectEvidence(path: string, project: string, fileId: string): FileEvidence | null {
   const projectKey = positiveId(project).toString(), fileKey = positiveId(fileId), db = new DatabaseSync(path);
   try {
     evidenceSchema(db);
-    const row = db.prepare('SELECT source_url,candidate_links,status,provenance FROM cf_file_evidence WHERE project_id=? AND file_id=?').get(projectKey,fileKey);
-    return row ? storedEvidence(row, projectKey, fileKey) : null;
+    return readEvidence(db, projectKey, fileKey);
   } finally { db.close(); }
 }
