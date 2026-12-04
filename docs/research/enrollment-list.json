@@ -6,7 +6,6 @@
       "enroll": false,
       "fork": false,
       "unknown": [
-        "License file contains LGPL v3 and GPL v3; exact grant needs checking",
         "Owner has not confirmed enrollment"
       ],
       "github": {
@@ -14,6 +13,14 @@
       },
       "curseforge": {
         "projectId": "1687734"
+      },
+      "verified": {
+        "ownership": true,
+        "license": "LGPL-3.0",
+        "evidence": [
+          "https://github.com/DurdeuVlad/heaphammer/blob/master/LICENSE",
+          "https://api.github.com/repos/DurdeuVlad/heaphammer"
+        ]
       }
     },
     {
@@ -21,7 +28,6 @@
       "enroll": false,
       "fork": false,
       "unknown": [
-        "GitHub metadata says MIT; license file not yet inspected",
         "Owner has not confirmed enrollment"
       ],
       "github": {
@@ -29,6 +35,14 @@
       },
       "curseforge": {
         "projectId": "1689020"
+      },
+      "verified": {
+        "ownership": true,
+        "license": "MIT",
+        "evidence": [
+          "https://github.com/DurdeuVlad/GatehouseMC/blob/main/LICENSE",
+          "https://api.github.com/repos/DurdeuVlad/GatehouseMC"
+        ]
       }
     },
     {
@@ -36,7 +50,6 @@
       "enroll": false,
       "fork": false,
       "unknown": [
-        "GitHub metadata says MIT; license file not yet inspected",
         "Owner has not confirmed enrollment"
       ],
       "github": {
@@ -44,6 +57,14 @@
       },
       "curseforge": {
         "projectId": "1699446"
+      },
+      "verified": {
+        "ownership": true,
+        "license": "MIT",
+        "evidence": [
+          "https://github.com/DurdeuVlad/itemgraph/blob/main/LICENSE",
+          "https://api.github.com/repos/DurdeuVlad/itemgraph"
+        ]
       }
     },
     {
@@ -51,10 +72,19 @@
       "enroll": false,
       "fork": false,
       "unknown": [
-        "CurseForge project ID and repository linkage not verified"
+        "CurseForge project ID not verified: the repository README confirms publication to CurseForge but names no project; the public page could not be fetched from this environment (HTTP 403)",
+        "Owner has not confirmed enrollment"
       ],
       "github": {
         "repository": "DurdeuVlad/straja-mod"
+      },
+      "verified": {
+        "ownership": true,
+        "license": "LGPL-3.0",
+        "evidence": [
+          "https://github.com/DurdeuVlad/straja-mod/blob/main/LICENSE",
+          "https://api.github.com/repos/DurdeuVlad/straja-mod"
+        ]
       }
     },
     {
@@ -63,10 +93,18 @@
       "fork": false,
       "unknown": [
         "CurseForge link not verified",
-        "Metadata NOASSERTION; LICENSE file says LGPL-3.0-only"
+        "Owner has not confirmed enrollment"
       ],
       "github": {
         "repository": "DurdeuVlad/dawnmine"
+      },
+      "verified": {
+        "ownership": true,
+        "license": "LGPL-3.0",
+        "evidence": [
+          "https://github.com/DurdeuVlad/dawnmine/blob/main/LICENSE",
+          "https://api.github.com/repos/DurdeuVlad/dawnmine"
+        ]
       }
     },
     {
@@ -74,25 +112,43 @@
       "enroll": false,
       "fork": false,
       "unknown": [
-        "CurseForge link not verified"
+        "CurseForge link not verified",
+        "Owner has not confirmed enrollment"
       ],
       "github": {
         "repository": "DurdeuVlad/create-contour"
+      },
+      "verified": {
+        "ownership": true,
+        "license": "MIT",
+        "evidence": [
+          "https://github.com/DurdeuVlad/create-contour/blob/main/LICENSE",
+          "https://api.github.com/repos/DurdeuVlad/create-contour"
+        ]
       }
     },
     {
       "name": "Dwurdy Sharks",
       "enroll": false,
-      "fork": false,
+      "fork": true,
       "unknown": [
-        "Maintained community fork; GitHub metadata does not mark it as a fork",
-        "Fork authorization not recorded"
+        "Maintained community fork of Ben's Sharks; GitHub metadata does not mark it as a fork",
+        "Fork authorization not recorded",
+        "Owner has not confirmed enrollment"
       ],
       "github": {
         "repository": "DurdeuVlad/dwurdy-sharks"
       },
       "curseforge": {
         "projectId": "1693295"
+      },
+      "verified": {
+        "ownership": true,
+        "license": "LGPL-3.0",
+        "evidence": [
+          "https://api.github.com/repos/DurdeuVlad/dwurdy-sharks/license",
+          "https://github.com/DurdeuVlad/dwurdy-sharks/blob/master/README.md"
+        ]
       }
     },
     {
@@ -100,10 +156,19 @@
       "enroll": false,
       "fork": false,
       "unknown": [
-        "CurseForge link not verified"
+        "CurseForge link not verified",
+        "Owner has not confirmed enrollment"
       ],
       "github": {
         "repository": "DurdeuVlad/lifepath"
+      },
+      "verified": {
+        "ownership": true,
+        "license": "LGPL-3.0",
+        "evidence": [
+          "https://github.com/DurdeuVlad/lifepath/blob/main/LICENSE",
+          "https://api.github.com/repos/DurdeuVlad/lifepath"
+        ]
       }
     },
     {
@@ -111,7 +176,7 @@
       "enroll": false,
       "fork": false,
       "unknown": [
-        "No license returned in metadata",
+        "No license file exists in the repository (checked 2026-12-04); all rights reserved, not enrollable as open-source",
         "CurseForge link not verified"
       ],
       "github": {
@@ -123,7 +188,8 @@
       "enroll": false,
       "fork": true,
       "unknown": [
-        "GitHub marks this as a fork; license unverified",
+        "GitHub fork of copycats-plus/copycats; license file exists but is unclassified (NOASSERTION)",
+        "Fork authorization not recorded",
         "CurseForge link not verified"
       ],
       "github": {
@@ -135,10 +201,31 @@
       "enroll": false,
       "fork": true,
       "unknown": [
-        "Fork; no owned CurseForge association established"
+        "GitHub fork of DAQEM/GriefLogger; no owned CurseForge association established"
       ],
       "github": {
         "repository": "DurdeuVlad/GriefLogger"
+      }
+    },
+    {
+      "name": "HeapHammer Diagnostics Pack",
+      "enroll": false,
+      "fork": false,
+      "unknown": [
+        "Modpack rather than a single mod; enrollment semantics for packs not decided",
+        "CurseForge link not verified",
+        "Owner has not confirmed enrollment"
+      ],
+      "github": {
+        "repository": "DurdeuVlad/heaphammer-diagnostics-pack"
+      },
+      "verified": {
+        "ownership": true,
+        "license": "LGPL-3.0",
+        "evidence": [
+          "https://github.com/DurdeuVlad/heaphammer-diagnostics-pack/blob/main/LICENSE",
+          "https://api.github.com/repos/DurdeuVlad/heaphammer-diagnostics-pack"
+        ]
       }
     }
   ]
