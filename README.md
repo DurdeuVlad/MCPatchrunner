@@ -186,3 +186,7 @@ See [docs/deployment.md](docs/deployment.md) for the Dockerfile, compose file, h
 ## Polling worker cycle
 
 `runCycle` in `src/worker.ts` is the integration pass: it takes a single-worker lease (expiring, released after each cycle), polls every enabled source through injected provider clients with bounded transient retry and backoff, queues unseen items (baselines already exist, so nothing historic replays), and delivers through an injected sink. Paused sources are skipped without contacting the provider. Each source is isolated; failures become grouped alerts and recoveries (returned as notifications for the admin channel), and Discord `failed` or `ambiguous` outcomes raise destination alerts while the jobs stay held rather than being resent. `runLoop` repeats cycles with injected sleep. There is no real HTTP client, scheduler entrypoint or AI wiring yet, so the container does not poll anything today; all tests use mock providers and sinks.
+
+## Release preparation
+
+[docs/runbook.md](docs/runbook.md) is the operator runbook (setup checklist, upgrades, diagnostics, and an explicit list of what does not exist yet), and [docs/release-notes/0.1.0.md](docs/release-notes/0.1.0.md) describes the unpublished 0.1.0 candidate. `npm run release:check` verifies a semver version, matching release notes, an MIT license and a clean tree, and prints the commit; it publishes nothing. Tagging, publishing and production deployment each require the owner's separate authorization.
