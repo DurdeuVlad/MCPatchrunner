@@ -81,7 +81,7 @@ test('duplicate names, repositories or project IDs in one list are rejected', ()
 test('the committed enrollment list only records unknowns and enrolls nothing', () => {
   const db = temp(), list = JSON.parse(readFileSync('docs/research/enrollment-list.json', 'utf8')), reads = [];
   const results = importVerifiedList(db, list, { channel: '123', readFixture: ref => { reads.push(ref); return gh(); } });
-  assert.equal(results.length, 11);
+  assert.equal(results.length, 12);
   assert.ok(results.every(r => r.status === 'opted-out' && r.reasons.length > 0));
   assert.deepEqual(reads, []); assert.deepEqual(listSources(db), []);
   assert.deepEqual(list.entries.filter(e => e.curseforge).map(e => e.curseforge.projectId), ['1687734', '1689020', '1699446', '1693295']);

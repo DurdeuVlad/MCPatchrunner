@@ -19,3 +19,21 @@ Status: preliminary, 2026-12-02. GitHub connector repository metadata and search
 Source metadata: [HeapHammer](https://api.github.com/repos/DurdeuVlad/heaphammer), [Gatehouse](https://api.github.com/repos/DurdeuVlad/GatehouseMC), [ItemGraph](https://api.github.com/repos/DurdeuVlad/itemgraph), [Straja](https://api.github.com/repos/DurdeuVlad/straja-mod), [Dawnmine](https://api.github.com/repos/DurdeuVlad/dawnmine), [Create Contour](https://api.github.com/repos/DurdeuVlad/create-contour), [GriefLogger](https://api.github.com/repos/DurdeuVlad/GriefLogger). HeapHammer ID also appears in [Curse Maven snippet](https://www.curseforge.com/minecraft/mc-mods/heaphammer/files/8840097); Gatehouse ID in [file 8874202](https://www.curseforge.com/minecraft/mc-mods/gatehouse/files/8874202).
 
 Completeness gap: the connector uses page offsets 0 and 1, which returned 100 and 99 records respectively; offset 2 returned no records. Searches and descriptions were inspected but not every repository root. Additional Minecraft-related candidates include [rustic-dynamic-economy](https://github.com/DurdeuVlad/rustic-dynamic-economy) (README describes KubeJS proposal), [origins-rustic](https://github.com/DurdeuVlad/origins-rustic) (datapack fork), and [customnpcs-empty-slot-fix](https://github.com/DurdeuVlad/customnpcs-empty-slot-fix) (investigation, not a released mod). Distinguish forks, packs and projects without a verified license before enrollment; investigate unclassified public repositories before calling this complete.
+
+## Verification pass, 2026-12-04
+
+Read-only evidence gathered through the authenticated `gh` CLI (public metadata, license files and READMEs; no writes, no secrets). Enumeration is complete: the owner has **90 public repositories on a single page** (`users/DurdeuVlad/repos`, page 2 empty), closing the earlier completeness gap for the repository list itself.
+
+Resolved facts:
+
+- **heaphammer**: LICENSE is the canonical GNU Lesser GPL v3 text (it incorporates GPL-3.0 terms by design; that is how LGPL-3.0 works, not a dual grant). Whether the grant is "only" or "or-later" is not determinable from the license file alone. Not a fork.
+- **GatehouseMC**, **itemgraph**, **create-contour**: LICENSE files exist and match the MIT metadata.
+- **dawnmine**, **lifepath**, **straja-mod**: LICENSE files are the canonical LGPL-3.0 text.
+- **dwurdy-sharks**: LICENSE detected as LGPL-3.0; README links CurseForge project 1693295 and names the original Ben's Sharks page, corroborating both the project ID and the community-fork status (GitHub does not mark it a fork).
+- **dwurdys-storynpcs**: no license file exists (license endpoint 404); all rights reserved, so it is not enrollable as open-source.
+- Fork parents confirmed: dwurdycats ← copycats-plus/copycats; GriefLogger ← DAQEM/GriefLogger; BensSharks ← PaoloBen/BensSharks; origins-rustic ← zkamper/origins-rustic.
+- **heaphammer-diagnostics-pack** (not previously inventoried): Fabric modpack for server admins bundling HeapHammer; LGPL-3.0 license file; added to the enrollment list as a pack whose enrollment semantics are undecided.
+- **straja-mod**: README confirms publication to both Modrinth and CurseForge but names no CurseForge project ID; fetching the public CurseForge page from this environment is blocked (HTTP 403), so the linkage stays unverified rather than guessed.
+- rustic-balances, rustic-dungeon-world and rustic-dynamic-economy are SMP datapack/loot-table utilities, two without any license; not enrollment candidates. customnpcs-empty-slot-fix remains an investigation, not a released mod.
+
+Still unknown: every CurseForge correspondence except the three corroborated IDs (1687734, 1689020, 1699446) and 1693295 cannot be re-verified without Core API access (#6) or public page access; and every enrollment decision itself, which only the owner can make. All entries keep `enroll: false`; the `verified` blocks record objective evidence so that an owner decision is the only remaining gate for the owned, licensed, non-fork projects.
