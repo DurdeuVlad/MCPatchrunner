@@ -1,6 +1,6 @@
 {
   "name": "mcpatchrunner",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,6 +16,7 @@
     "admin:mock": "node dist/admin-cli.js",
     "dashboard": "node dist/dashboard-cli.js",
     "db:backup": "node dist/backup-cli.js",
+    "release:check": "node scripts/release-check.mjs",
     "build:web": "node scripts/build-web.mjs",
     "serve:web": "esbuild --serve=127.0.0.1:8000 --servedir=web-dist"
   },
