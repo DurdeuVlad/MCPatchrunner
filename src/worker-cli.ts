@@ -137,7 +137,7 @@ export async function serveWorker(env: Env, log: (line: string) => void = line =
       onCycle: result => afterCycle(runtime, result, line => console.error(line))
     }).then(() => true as const);
     const completed = await Promise.race([finished, forcedShutdown.then(() => false as const)]);
-    if (!completed) throw new Error('Worker cycle did not finish within 30 seconds of shutdown');
+    if (!completed) throw Object.assign(new Error('Worker cycle did not finish within 30 seconds of shutdown'), { forcedShutdown: true });
     log('Worker stopped cleanly');
   } catch (error) {
     writeHeartbeat(runtime.dbPath, error);
@@ -179,6 +179,7 @@ async function main(argv: string[], env: Env): Promise<void> {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2), process.env).catch(error => {
     console.error(`Worker failed: ${redact(error instanceof Error ? error.message : 'unknown error')}`);
+    if ((error as { forcedShutdown?: unknown }).forcedShutdown === true) process.exit(1);
     process.exitCode = 1;
   });
 }
