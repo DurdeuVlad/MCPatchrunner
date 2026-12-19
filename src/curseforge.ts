@@ -37,7 +37,9 @@ function schema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS cf_announcements (project_id TEXT NOT NULL REFERENCES cf_sources(project_id), file_id INTEGER NOT NULL,
       published TEXT NOT NULL, content TEXT NOT NULL, channel TEXT NOT NULL,
       state TEXT NOT NULL CHECK(state IN ('queued','inflight','sent','ambiguous','failed')),
-      message_id TEXT, reason TEXT, retry_at REAL NOT NULL DEFAULT 0, PRIMARY KEY(project_id,file_id));`);
+      message_id TEXT, reason TEXT, retry_at REAL NOT NULL DEFAULT 0, PRIMARY KEY(project_id,file_id));
+    CREATE TABLE IF NOT EXISTS cf_announcement_members (project_id TEXT NOT NULL, file_id INTEGER NOT NULL, member_file_id INTEGER NOT NULL,
+      PRIMARY KEY(project_id,file_id,member_file_id), UNIQUE(project_id,member_file_id), FOREIGN KEY(project_id,file_id) REFERENCES cf_announcements(project_id,file_id));`);
   evidenceSchema(db);
 }
 
@@ -229,14 +231,7 @@ function htmlText(input: string): string {
   const text = output.join('').replace(/\n{3,}/g, '\n\n').trim();
   return truncated ? `${text}\nRelease notes were truncated before parsing; read the full file.` : text;
 }
-/** Render validated Core fields as inert plain text; links are never requested. */
-export function render(file: CoreFile, source: Source, notesHtml: string): { published: string; content: string } {
-  const date = publicationDate(file.fileDate);
-  const heading = `${source.displayName} — ${file.displayName.slice(0, 150)}\n`;
-  const type = file.releaseType === 'release' ? '' : `Release type: ${file.releaseType}\n`;
-  const compatibility = file.gameVersions.length ? `Compatibility: ${file.gameVersions.join(', ')}\n` : '';
-  const download = file.downloadUrl ? `Download: ${file.downloadUrl}\n` : '';
-  const suffix = `\nFile: ${file.fileName.slice(0, 150)}\n${type}${compatibility}${download}Full file: ${file.sourceUrl}`;
+function contentWithNotes(heading: string, suffix: string, notesHtml: string): string {
   if (heading.length + suffix.length > 1850) throw new ConfigError('Mock file link or name is too long');
   let notes = htmlText(notesHtml);
   if (!notes) notes = 'No release notes were provided.';
@@ -256,26 +251,69 @@ export function render(file: CoreFile, source: Source, notesHtml: string): { pub
       notes += '\n' + warning;
     }
   }
-  return { published: date.toISOString(), content: heading + notes + suffix };
+  return heading + notes + suffix;
+}
+/** Render validated Core fields as inert plain text; links are never requested. */
+export function render(file: CoreFile, source: Source, notesHtml: string): { published: string; content: string } {
+  const date = publicationDate(file.fileDate);
+  const heading = `${source.displayName} — ${file.displayName.slice(0, 150)}\n`;
+  const type = file.releaseType === 'release' ? '' : `Release type: ${file.releaseType}\n`;
+  const compatibility = file.gameVersions.length ? `Compatibility: ${file.gameVersions.join(', ')}\n` : '';
+  const download = file.downloadUrl ? `Download: ${file.downloadUrl}\n` : '';
+  const suffix = `\nFile: ${file.fileName.slice(0, 150)}\n${type}${compatibility}${download}Full file: ${file.sourceUrl}`;
+  return { published: date.toISOString(), content: contentWithNotes(heading, suffix, notesHtml) };
+}
+function renderGroup(files: CoreFile[], source: Source, notesHtml: string): { published: string; content: string } {
+  const first = files[0]!, heading = `${source.displayName} — ${first.displayName.slice(0, 150)}\n`;
+  const type = first.releaseType === 'release' ? '' : `Release type: ${first.releaseType}\n`;
+  const versions = [...new Set(files.flatMap(file => file.gameVersions))];
+  const compatibility = versions.length ? `Compatibility: ${versions.join(', ')}\n` : '';
+  const suffix = `\nFiles:\n${files.map(file => `- ${file.fileName.slice(0, 150)}: ${file.sourceUrl}`).join('\n')}\n${type}${compatibility}`;
+  return { published: publicationDate(first.fileDate).toISOString(), content: contentWithNotes(heading, suffix, notesHtml) };
+}
+const groupWindowMs = 15 * 60 * 1000;
+function fileTime(file: CoreFile): number { return publicationDate(file.fileDate).getTime(); }
+function compareFiles(a: CoreFile, b: CoreFile): number { return fileTime(a) - fileTime(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); }
+/** Pairwise time-window grouping; transitive chains do not merge files more than fifteen minutes apart. */
+function groupedFiles(files: CoreFile[]): CoreFile[][] {
+  const buckets = new Map<string, Map<string, CoreFile[]>>();
+  for (const file of files) {
+    let byNotes = buckets.get(file.releaseType);
+    if (!byNotes) buckets.set(file.releaseType, byNotes = new Map());
+    const group = byNotes.get(file.notes!) ?? [];
+    if (!group.length) byNotes.set(file.notes!, group);
+    group.push(file);
+  }
+  const groups: CoreFile[][] = [];
+  for (const byNotes of buckets.values()) for (const bucket of byNotes.values()) {
+    let current: CoreFile[] = [];
+    for (const file of [...bucket].sort(compareFiles)) {
+      if (!current.length || fileTime(file) - fileTime(current[0]!) <= groupWindowMs) current.push(file);
+      else { groups.push(current); current = [file]; }
+    }
+    groups.push(current);
+  }
+  return groups.sort((a, b) => compareFiles(a[0]!, b[0]!));
 }
 function store(db: DatabaseSync, id: string, source: Source, files: Map<bigint, CoreFile>, cutoff?: number, now?: number, confirm = false): number {
-  const pending: { id: bigint; rendered: { published: string; content: string } | null; evidence: FileEvidence | null }[] = [];
+  const skipped: bigint[] = [], renderable: CoreFile[] = [];
   for (const [fileId, file] of files) {
     if (db.prepare('SELECT 1 FROM cf_seen_files WHERE project_id=? AND file_id=?').get(id, fileId)) continue;
-    let rendered: { published: string; content: string } | null = null;
+    let wanted = cutoff === undefined;
     if (cutoff !== undefined) {
-      const date = publicationDate(file.fileDate).getTime();
+      const date = fileTime(file);
       if (now !== undefined && date > now) throw new ConfigError('Mock file publication time is in the future');
-      if (date >= cutoff) {
-        if (file.notes === undefined) throw new ConfigError('Mock changelog failed');
-        rendered = render(file, source, file.notes);
-      }
-    } else {
-      if (file.notes === undefined) throw new ConfigError('Mock changelog failed');
-      rendered = render(file, source, file.notes);
+      wanted = date >= cutoff;
     }
-    const evidence = rendered ? captureEvidence(id, fileId, file.sourceUrl, file.notes!) : null;
-    pending.push({ id: fileId, rendered, evidence });
+    if (!wanted) { skipped.push(fileId); continue; }
+    if (file.notes === undefined) throw new ConfigError('Mock changelog failed');
+    renderable.push(file);
+  }
+  const pending: { ids: bigint[]; jobId: bigint; rendered: { published: string; content: string } | null; evidence: FileEvidence | null }[] = skipped.map(fileId => ({ ids: [fileId], jobId: fileId, rendered: null, evidence: null }));
+  for (const group of groupedFiles(renderable)) {
+    const ordered = [...group].sort(compareFiles), jobFile = ordered.reduce((lowest, file) => file.id < lowest.id ? file : lowest), notes = ordered[0]!.notes!;
+    const rendered = ordered.length === 1 ? render(ordered[0]!, source, notes) : renderGroup(ordered, source, notes);
+    pending.push({ ids: ordered.map(file => file.id), jobId: jobFile.id, rendered, evidence: captureEvidence(id, jobFile.id, jobFile.sourceUrl, notes) });
   }
   const queued = Number(db.prepare("SELECT COUNT(*) AS n FROM cf_announcements WHERE project_id=? AND state='queued'").get(id)!.n);
   const count = pending.filter(x => x.rendered !== null).length;
@@ -283,10 +321,15 @@ function store(db: DatabaseSync, id: string, source: Source, files: Map<bigint, 
   const seen = db.prepare('INSERT INTO cf_seen_files VALUES (?,?)');
   const job = db.prepare("INSERT INTO cf_announcements(project_id,file_id,published,content,channel,state) VALUES (?,?,?,?,?,'queued')");
   const evidence = db.prepare('INSERT INTO cf_file_evidence VALUES (?,?,?,?,?,?)');
-  for (const item of pending) { seen.run(id,item.id); if (item.rendered && item.evidence) {
-    job.run(id,item.id,item.rendered.published,item.rendered.content,source.channel);
-    evidence.run(id,item.id,item.evidence.sourceUrl,JSON.stringify(item.evidence.links),item.evidence.status,item.evidence.provenance);
-  } }
+  const member = db.prepare('INSERT INTO cf_announcement_members VALUES (?,?,?)');
+  for (const item of pending) {
+    for (const fileId of item.ids) seen.run(id,fileId);
+    if (item.rendered && item.evidence) {
+      job.run(id,item.jobId,item.rendered.published,item.rendered.content,source.channel);
+      evidence.run(id,item.jobId,item.evidence.sourceUrl,JSON.stringify(item.evidence.links),item.evidence.status,item.evidence.provenance);
+      for (const fileId of item.ids) member.run(id,item.jobId,fileId);
+    }
+  }
   return count;
 }
 export function enqueue(path: string, id: string, readFixture: () => unknown): number {

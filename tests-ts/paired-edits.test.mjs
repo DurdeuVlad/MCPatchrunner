@@ -272,7 +272,7 @@ test('a second file of one release never rewrites an already consolidated messag
 test('two already posted paired files leave the later release separate instead of guessing a target', async () => {
   const { db, out } = paths(); configure(db);
   const ghBoth = () => gh(release(1, 'v0'), release(bigR, 'v1'));
-  const cfBoth = () => cf(file(1, null), file(bigF, [url('v1')]), file(2, [url('v1')], { displayName: 'File 2' }));
+  const cfBoth = () => cf(file(1, null), file(bigF, [url('v1')]), file(2, [url('v1')], { displayName: 'File 2', fileDate: '2026-12-02T00:00:00Z' }));
   cfEnqueue(db, '42', cfBoth);
   const box = openOutbox(out);
   assert.equal(await cfDeliver(db, '42', box.sink), 'complete');

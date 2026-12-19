@@ -66,7 +66,7 @@ test('rejected send is reviewable and blocks pause or another claim',async ()=>{
 
 test('catch-up is bounded, deduplicated and atomic with burst confirmation',async ()=>{
  const p=path(), now=Date.parse('2026-12-10T00:00:00Z');create(p);pause(p,'42');
- const recent=Array.from({length:6},(_,i)=>file(i+2,{fileDate:'2026-12-09T00:00:00Z'})), old=file(8,{fileDate:'2026-12-02T00:00:00Z'});
+ const recent=Array.from({length:6},(_,i)=>file(i+2,{fileDate:'2026-12-09T00:00:00Z',changelog:`<p>Changes ${i}</p>`})), old=file(8,{fileDate:'2026-12-02T00:00:00Z'});
  assert.throws(()=>resume(p,'42',()=>fixture(...recent,old,recent[0]),{catchUp:true,now}),/confirm burst/);
  assert.equal(get(p,'42').enabled,false);assert.deepEqual(jobs(p),[]);
  assert.equal(resume(p,'42',()=>fixture(...recent,old,recent[0]),{catchUp:true,confirmBurst:true,now}),6);

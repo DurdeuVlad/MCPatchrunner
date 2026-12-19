@@ -39,7 +39,19 @@ The TypeScript service in `src/curseforge.ts` supports mock project configuratio
 
 `fixtures/curseforge-example.json` illustrates the local fixture bundle. It is not one HTTP response: `mod` is a Get Mod envelope (`data` with numeric `id`/`gameId` and `links.websiteUrl`), `filePages` contains Get Mod Files envelopes (`data` plus `pagination.index`, `pageSize`, `resultCount` and `totalCount`), and `changelogs` maps a decimal file ID to that file's separate `{ "data": "html" }` changelog envelope. File entries use numeric IDs, `modId`/`gameId`, boolean `isAvailable`, `displayName`, `fileName`, numeric `releaseType` (1 release, 2 beta, 3 alpha), documented numeric `fileStatus`, ISO `fileDate`, `downloadUrl` and a `gameVersions` string array. Filters select release types and exact strings contained in `gameVersions` for loader or game-version filtering.
 
-The adapter validates complete contiguous pagination, consistent counts, mod/file identity, duplicate conflicts, canonical links and every supplied changelog envelope. A changelog is required only when an eligible unseen file is rendered; malformed or missing changelogs fail atomically. Numeric statuses are validated but not interpreted as public visibility, and `isAvailable` is not a live-provider visibility guarantee. Website file links are derived from `links.websiteUrl`; rendered download/source links are inert text and are never requested. No HTTP, credentials, polling or automatic matching is implemented.
+The adapter validates complete contiguous pagination, consistent counts, mod/file identity, duplicate conflicts, canonical links and every supplied changelog envelope. A changelog is required only when an eligible unseen file is rendered; malformed or missing changelogs fail atomically. Numeric statuses are validated but not interpreted as public visibility, and `isAvailable` is not a live-provider visibility guarantee. Website file links are derived from `links.websiteUrl`; rendered download/source links are inert text and are never requested. The offline adapter itself performs no HTTP, credential use, polling or automatic matching.
+
+## Read-only live CurseForge baseline
+
+The live CurseForge client reads Core API mod, file-page and optional changelog envelopes into the same validated bundle. It requires `CURSEFORGE_API_KEY` in `.env` or the environment, sends it only as `x-api-key`, and never prints it:
+
+```sh
+npm run live:curseforge -- PROJECT_ID...
+```
+
+The command baselines each project into a temporary database, prints file counts, and sends no announcements. The client rejects redirects, uses bounded timeouts and pagination, classifies authentication, missing-source, rate-limit and transient failures, and corrects the observed out-of-range-page `totalCount: 0` behavior before validation. Changelog fetching is deliberately caller-controlled through `needChangelog(fileId)`: a worker composition should close over the state database and return true only for file IDs absent from `cf_seen_files`; the baseline command fetches none because baselining renders nothing.
+
+When new eligible files of one project have the same release type and identical changelog HTML and their file dates are pairwise within 15 minutes, they produce one grouped post listing every file name and source link. The lowest file ID identifies the durable job and all member IDs are marked seen in the same transaction. Files outside those criteria remain separate posts. Associations are still recorded per file; grouped posts participate in paired-message editing only when every member file has the same association, otherwise they remain separate rather than guessing. Live Discord delivery, visibility transitions and CurseForge rate-limit behavior remain unverified.
 
 ## Mock announcement delivery
 
