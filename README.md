@@ -23,6 +23,16 @@ npm run baseline:mock -- example/project --db path/to/state.db --fixture fixture
 
 Fixtures use decimal strings for repository and release IDs so that values above JavaScript's safe integer range are not rounded. Each page contains releases and a 1-based `next` page, or `null` for the final page. The baseline and seen IDs are committed only after all pages pass validation. Add `--include-prereleases` to include prereleases. The SQLite schema is compatible with the earlier Python baseline; existing announcement jobs and delivery states are preserved. Back up your database before migrating it.
 
+## Read-only live GitHub baseline
+
+The live GitHub client can scan a public repository and create the same baseline in a temporary SQLite database without posting anything:
+
+```sh
+npm run live:github -- OWNER/REPOSITORY
+```
+
+It reads repository metadata and releases, follows validated same-host pagination, rejects redirects, preserves large IDs as exact decimal strings, and uses ETag conditional requests. Set `GITHUB_TOKEN` in `.env` or the environment for authenticated read-only access. Do not print or commit the token. Unauthenticated GitHub API use is limited to 60 requests per hour, so the intended 12 enrolled repositories need `GITHUB_TOKEN` for practical polling. This command only proves the GitHub source path; live CurseForge and Discord integrations remain unimplemented or unverified.
+
 ## Offline Core-shaped CurseForge baseline
 
 The TypeScript service in `src/curseforge.ts` supports mock project configuration, baseline, pause and skip/catch-up resume. Its project and file IDs are stored separately from GitHub records; matching numeric IDs cannot collide. `scanActive` reports unseen eligible IDs only while the project is enabled; it does not mark them seen or send announcements.
