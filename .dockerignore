@@ -10,3 +10,5 @@ docs
 fixtures
 mcpatchrunner
 __pycache__
+.env
+.env.*
