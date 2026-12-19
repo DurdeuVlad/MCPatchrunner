@@ -128,3 +128,48 @@ test('diagnostics lists open health alerts privately, with secrets already redac
   assert.match(text(response), /Open permission alert for github:owner\/repo: 1 failure\(s\) — Missing Access \[redacted\]/);
   assert.doesNotMatch(text(response), /abc123/);
 });
+
+test('async readSource is preferred and prefetched before command state changes', async () => {
+  const db = temp(), events = [], snapshots = [];
+  const readSource = async ref => {
+    events.push('read');
+    snapshots.push(listSources(db).map(source => source.enabled));
+    return gh(release(1), release(2));
+  };
+  const liveDeps = { readSource, readFixture: () => { throw new Error('fixture path must not be used'); } };
+  const added = await handleInteraction(db, call('add', addGithub), liveDeps);
+  assert.match(text(added), /Source added/);
+  assert.deepEqual(events, ['read']);
+  assert.deepEqual(snapshots, [[]]);
+
+  events.length = 0;
+  const previewed = await handleInteraction(db, call('preview', { provider: 'github', id: 'owner/repo' }), liveDeps);
+  assert.match(text(previewed), /Preview only/);
+  assert.deepEqual(events, ['read']);
+
+  events.length = 0;
+  const sendTest = async () => { events.push('send'); return { state: 'sent', messageId: '123456789012345678' }; };
+  const tested = await handleInteraction(db, call('test', { provider: 'github', id: 'owner/repo', channel: '777' }), { ...liveDeps, testChannels: ['777'], sendTest });
+  assert.match(text(tested), /test post sent/i);
+  assert.deepEqual(events, ['read', 'send']);
+
+  await handleInteraction(db, call('pause', { provider: 'github', id: 'owner/repo' }), liveDeps);
+  events.length = 0; snapshots.length = 0;
+  const resumed = await handleInteraction(db, call('resume', { provider: 'github', id: 'owner/repo' }), liveDeps);
+  assert.match(text(resumed), /resumed/);
+  assert.deepEqual(events, ['read']);
+  assert.deepEqual(snapshots, [[false]]);
+  assert.equal(getSource(db, { provider: 'github', source: 'owner/repo' }).enabled, true);
+});
+
+test('a rejecting readSource returns a safe ephemeral error before any state change', async () => {
+  const db = temp(), secret = 'live-provider-secret';
+  await handleInteraction(db, call('add', addGithub), deps);
+  await handleInteraction(db, call('pause', { provider: 'github', id: 'owner/repo' }), deps);
+  const rejecting = { readFixture: deps.readFixture, readSource: async () => { throw new Error(`provider failed with ${secret}`); } };
+  const response = await handleInteraction(db, call('resume', { provider: 'github', id: 'owner/repo', catch_up: true }), rejecting);
+  assertPrivate(response);
+  assert.match(text(response), /command failed/);
+  assert.doesNotMatch(text(response), new RegExp(secret));
+  assert.equal(getSource(db, { provider: 'github', source: 'owner/repo' }).enabled, false);
+});

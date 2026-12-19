@@ -144,3 +144,14 @@ test('a destination cannot change while announcements are pending, and pairing b
   const cfBlocked = await authed('/api/sources/edit', { method: 'POST', body: { ref: { provider: 'curseforge', projectId: '42' }, change: { channel: '999' } } });
   assert.match(cfBlocked.json.error, /paired source/);
 });
+
+test('dashboard source writes prefer the async live reader', async () => {
+  let reads = 0;
+  const readSource = async () => { reads++; return gh(release(1), release(2)); };
+  const { authed } = await prepared({ readSource, readFixture: () => { throw new Error('fixture path must not be used'); } });
+  assert.equal((await authed('/api/sources', { method: 'POST', body: ghSpec })).status, 201);
+  await authed('/api/sources/pause', { method: 'POST', body: ghRef });
+  const resumed = await authed('/api/sources/resume', { method: 'POST', body: { ref: ghRef } });
+  assert.equal(resumed.status, 200);
+  assert.equal(reads, 2);
+});
