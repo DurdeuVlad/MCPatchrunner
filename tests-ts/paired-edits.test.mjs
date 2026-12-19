@@ -38,7 +38,7 @@ function linkOrder(content) {
 }
 const noEdit = sink => Object.assign(m => sink(m), { outboxId: sink.outboxId });
 
-test('github-first and curseforge-first arrivals consolidate into one message with both links in provider order', () => {
+test('github-first and curseforge-first arrivals consolidate into one message with both links in provider order', async () => {
   for (const ghFirst of [true, false]) {
     const { db, out } = paths(); configure(db);
     const enqueueFirst = () => ghFirst ? ghEnqueue(db, 'owner/repo', '123', ghNew()) : cfEnqueue(db, '42', cfNew);
@@ -46,10 +46,10 @@ test('github-first and curseforge-first arrivals consolidate into one message wi
     const deliverSecond = sink => ghFirst ? cfDeliver(db, '42', sink) : ghDeliver(db, 'owner/repo', sink);
     enqueueFirst();
     let box = openOutbox(out);
-    assert.equal(deliverFirst(box.sink), 'complete');
+    assert.equal(await deliverFirst(box.sink), 'complete');
     associate(db, 'owner/repo', '42', bigF, ghNew, cfNew, { kind: 'link' });
     if (ghFirst) cfEnqueue(db, '42', cfNew); else ghEnqueue(db, 'owner/repo', '123', ghNew());
-    assert.equal(deliverSecond(box.sink), 'complete');
+    assert.equal(await deliverSecond(box.sink), 'complete');
     box.close();
     const posts = messages(out);
     assert.equal(posts.length, 1);
@@ -60,51 +60,51 @@ test('github-first and curseforge-first arrivals consolidate into one message wi
     assert.equal(jobs(db, 'cf_announcements')[0].message_id, '1');
     // restart durability: reopened outbox keeps the merged message and redelivery sends nothing
     box = openOutbox(out);
-    assert.equal(deliverFirst(box.sink), 'complete'); assert.equal(deliverSecond(box.sink), 'complete');
+    assert.equal(await deliverFirst(box.sink), 'complete'); assert.equal(await deliverSecond(box.sink), 'complete');
     box.close();
     assert.equal(messages(out).length, 1);
     assert.ok(linkOrder(messages(out)[0].content));
   }
 });
 
-test('missing or late associations fall back to separate posts that keep both source links', () => {
+test('missing or late associations fall back to separate posts that keep both source links', async () => {
   const { db, out } = paths(); configure(db);
   ghEnqueue(db, 'owner/repo', '123', ghNew()); cfEnqueue(db, '42', cfNew);
   const box = openOutbox(out);
-  assert.equal(ghDeliver(db, 'owner/repo', box.sink), 'complete');
-  assert.equal(cfDeliver(db, '42', box.sink), 'complete');
+  assert.equal(await ghDeliver(db, 'owner/repo', box.sink), 'complete');
+  assert.equal(await cfDeliver(db, '42', box.sink), 'complete');
   box.close();
   assert.equal(messages(out).length, 2);
   // a late association never rewrites already delivered separate posts
   associate(db, 'owner/repo', '42', bigF, ghNew, cfNew, { kind: 'link' });
   const box2 = openOutbox(out);
-  assert.equal(ghDeliver(db, 'owner/repo', box2.sink), 'complete'); assert.equal(cfDeliver(db, '42', box2.sink), 'complete');
+  assert.equal(await ghDeliver(db, 'owner/repo', box2.sink), 'complete'); assert.equal(await cfDeliver(db, '42', box2.sink), 'complete');
   box2.close();
   const posts = messages(out);
   assert.equal(posts.length, 2);
   assert.ok(posts.every(post => !post.content.includes('Full release:') || !post.content.includes('Full file:')));
 });
 
-test('missing edit capability, mismatched outbox or mismatched channel fall back to separate posts', () => {
+test('missing edit capability, mismatched outbox or mismatched channel fall back to separate posts', async () => {
   const { db, out, dir } = paths(); configure(db);
   ghEnqueue(db, 'owner/repo', '123', ghNew());
   let box = openOutbox(out);
-  assert.equal(ghDeliver(db, 'owner/repo', box.sink), 'complete');
+  assert.equal(await ghDeliver(db, 'owner/repo', box.sink), 'complete');
   associate(db, 'owner/repo', '42', bigF, ghNew, cfNew, { kind: 'link' });
   cfEnqueue(db, '42', cfNew);
   // a sink without an edit capability cannot consolidate
-  assert.equal(cfDeliver(db, '42', noEdit(box.sink)), 'complete');
+  assert.equal(await cfDeliver(db, '42', noEdit(box.sink)), 'complete');
   box.close();
   assert.equal(messages(out).length, 2);
 
   const second = paths(); configure(second.db);
   ghEnqueue(second.db, 'owner/repo', '123', ghNew());
   const a = openOutbox(join(second.dir, 'a.db')), b = openOutbox(join(second.dir, 'b.db'));
-  assert.equal(ghDeliver(second.db, 'owner/repo', a.sink), 'complete');
+  assert.equal(await ghDeliver(second.db, 'owner/repo', a.sink), 'complete');
   associate(second.db, 'owner/repo', '42', bigF, ghNew, cfNew, { kind: 'link' });
   cfEnqueue(second.db, '42', cfNew);
   // delivering through a different outbox must not edit the first outbox message
-  assert.equal(cfDeliver(second.db, '42', b.sink), 'complete');
+  assert.equal(await cfDeliver(second.db, '42', b.sink), 'complete');
   assert.equal(messages(join(second.dir, 'a.db')).length, 1);
   assert.equal(messages(join(second.dir, 'b.db')).length, 1);
   assert.ok(!messages(join(second.dir, 'a.db'))[0].content.includes('Full file:'));
@@ -113,18 +113,18 @@ test('missing edit capability, mismatched outbox or mismatched channel fall back
   const third = paths(); configure(third.db);
   ghEnqueue(third.db, 'owner/repo', '123', ghNew());
   const box3 = openOutbox(third.out);
-  assert.equal(ghDeliver(third.db, 'owner/repo', box3.sink), 'complete');
+  assert.equal(await ghDeliver(third.db, 'owner/repo', box3.sink), 'complete');
   associate(third.db, 'owner/repo', '42', bigF, ghNew, cfNew, { kind: 'link' });
   cfEnqueue(third.db, '42', cfNew);
   const tamper = new DatabaseSync(third.db); tamper.prepare("UPDATE cf_announcements SET channel='999'").run(); tamper.close();
-  assert.equal(cfDeliver(third.db, '42', box3.sink), 'complete');
+  assert.equal(await cfDeliver(third.db, '42', box3.sink), 'complete');
   box3.close();
   const posts = messages(third.out);
   assert.equal(posts.length, 2);
   assert.equal(posts[1].channel, '999');
 });
 
-test('a legacy sent record without a durable binding is never edited and posts separately', () => {
+test('a legacy sent record without a durable binding is never edited and posts separately', async () => {
   const { db, out } = paths(); configure(db);
   // a pre-binding delivery record: sent with a message id but no mock binding row
   const legacy = new DatabaseSync(db);
@@ -134,7 +134,7 @@ test('a legacy sent record without a durable binding is never edited and posts s
   box.sink({ channel: '123', content: 'legacy gh post', allowedMentions: { parse: [] } });
   associate(db, 'owner/repo', '42', bigF, ghNew, cfNew, { kind: 'link' });
   cfEnqueue(db, '42', cfNew);
-  assert.equal(cfDeliver(db, '42', box.sink), 'complete');
+  assert.equal(await cfDeliver(db, '42', box.sink), 'complete');
   box.close();
   const posts = messages(out);
   assert.equal(posts.length, 2);
@@ -143,15 +143,15 @@ test('a legacy sent record without a durable binding is never edited and posts s
   assert.notEqual(jobs(db, 'cf_announcements')[0].message_id, '1');
 });
 
-test('definitively failed edits fall back to a separate post without marking the job falsely', () => {
+test('definitively failed edits fall back to a separate post without marking the job falsely', async () => {
   const { db, out } = paths(); configure(db);
   ghEnqueue(db, 'owner/repo', '123', ghNew());
   const box = openOutbox(out);
-  assert.equal(ghDeliver(db, 'owner/repo', box.sink), 'complete');
+  assert.equal(await ghDeliver(db, 'owner/repo', box.sink), 'complete');
   associate(db, 'owner/repo', '42', bigF, ghNew, cfNew, { kind: 'link' });
   cfEnqueue(db, '42', cfNew);
   const failEdit = Object.assign(m => box.sink(m), { outboxId: box.id, edit: () => ({ state: 'failed', reason: 'simulated rejection' }) });
-  assert.equal(cfDeliver(db, '42', failEdit), 'complete');
+  assert.equal(await cfDeliver(db, '42', failEdit), 'complete');
   const posts = messages(out);
   assert.equal(posts.length, 2);
   assert.ok(!posts[0].content.includes('Full file:'));
@@ -166,11 +166,11 @@ test('definitively failed edits fall back to a separate post without marking the
   const second = paths(); configure(second.db);
   ghEnqueue(second.db, 'owner/repo', '123', ghNew());
   const box2 = openOutbox(second.out);
-  assert.equal(ghDeliver(second.db, 'owner/repo', box2.sink), 'complete');
+  assert.equal(await ghDeliver(second.db, 'owner/repo', box2.sink), 'complete');
   associate(second.db, 'owner/repo', '42', bigF, ghNew, cfNew, { kind: 'link' });
   cfEnqueue(second.db, '42', cfNew);
   const raw = new DatabaseSync(second.out); raw.prepare('DELETE FROM messages').run(); raw.close();
-  assert.equal(cfDeliver(second.db, '42', box2.sink), 'complete');
+  assert.equal(await cfDeliver(second.db, '42', box2.sink), 'complete');
   box2.close();
   const reposts = messages(second.out);
   assert.equal(reposts.length, 1);
@@ -178,26 +178,26 @@ test('definitively failed edits fall back to a separate post without marking the
   assert.equal(jobs(second.db, 'cf_announcements')[0].state, 'sent');
 });
 
-test('uncertain edit outcomes stay reviewable and never duplicate or lose content', () => {
+test('uncertain edit outcomes stay reviewable and never duplicate or lose content', async () => {
   const { db, out } = paths(); configure(db);
   ghEnqueue(db, 'owner/repo', '123', ghNew());
   let box = openOutbox(out);
-  assert.equal(ghDeliver(db, 'owner/repo', box.sink), 'complete');
+  assert.equal(await ghDeliver(db, 'owner/repo', box.sink), 'complete');
   associate(db, 'owner/repo', '42', bigF, ghNew, cfNew, { kind: 'link' });
   cfEnqueue(db, '42', cfNew);
-  // interrupted edit leaves the job inflight and blocks concurrent claims
+  // a rejected edit is reviewable and blocks concurrent claims
   const crash = Object.assign(m => box.sink(m), { outboxId: box.id, edit: () => { throw new Error('Simulated interruption'); } });
-  assert.equal(cfDeliver(db, '42', crash), 'held: inflight');
-  assert.equal(cfDeliver(db, '42', box.sink), 'held: inflight');
+  assert.equal(await cfDeliver(db, '42', crash), 'held: ambiguous');
+  assert.equal(await cfDeliver(db, '42', box.sink), 'held: ambiguous');
   assert.equal(messages(out).length, 1);
   cfResolve(db, '42', bigF, { retry: true }, true, box.id);
   // ambiguous edit outcome is held for review and can be resolved as delivered
   const unsure = Object.assign(m => box.sink(m), { outboxId: box.id, edit: () => ({ state: 'ambiguous', reason: 'simulated uncertain outcome' }) });
-  assert.equal(cfDeliver(db, '42', unsure), 'held: ambiguous');
+  assert.equal(await cfDeliver(db, '42', unsure), 'held: ambiguous');
   assert.equal(jobs(db, 'cf_announcements')[0].state, 'ambiguous');
   assert.equal(messages(out).length, 1);
   cfResolve(db, '42', bigF, { retry: true }, true, box.id);
-  assert.equal(cfDeliver(db, '42', box.sink), 'complete');
+  assert.equal(await cfDeliver(db, '42', box.sink), 'complete');
   box.close();
   const posts = messages(out);
   assert.equal(posts.length, 1);
@@ -205,57 +205,57 @@ test('uncertain edit outcomes stay reviewable and never duplicate or lose conten
   assert.equal(jobs(db, 'cf_announcements')[0].message_id, '1');
 });
 
-test('a rate limited edit is retried as an edit rather than duplicated as a separate post', () => {
+test('a rate limited edit is retried as an edit rather than duplicated as a separate post', async () => {
   const { db, out } = paths(); configure(db);
   ghEnqueue(db, 'owner/repo', '123', ghNew());
   const box = openOutbox(out);
-  assert.equal(ghDeliver(db, 'owner/repo', box.sink), 'complete');
+  assert.equal(await ghDeliver(db, 'owner/repo', box.sink), 'complete');
   associate(db, 'owner/repo', '42', bigF, ghNew, cfNew, { kind: 'link' });
   cfEnqueue(db, '42', cfNew);
   let edits = 0;
   const limited = Object.assign(m => box.sink(m), { outboxId: box.id, edit: () => { edits++; return { state: 'queued', retryAt: 200 }; } });
-  assert.equal(cfDeliver(db, '42', limited, 100), 'held: queued');
+  assert.equal(await cfDeliver(db, '42', limited, 100), 'held: queued');
   assert.equal(edits, 1);
   assert.equal(messages(out).length, 1);
   assert.equal(jobs(db, 'cf_announcements')[0].state, 'queued');
-  assert.equal(cfDeliver(db, '42', limited, 199), 'held: queued');
+  assert.equal(await cfDeliver(db, '42', limited, 199), 'held: queued');
   assert.equal(edits, 1);
-  assert.equal(cfDeliver(db, '42', box.sink, 200), 'complete');
+  assert.equal(await cfDeliver(db, '42', box.sink, 200), 'complete');
   box.close();
   const posts = messages(out);
   assert.equal(posts.length, 1);
   assert.ok(linkOrder(posts[0].content));
 });
 
-test('a failed state confirmation after a successful edit leaves a reviewable inflight claim', () => {
+test('a failed state confirmation after a successful edit leaves a reviewable inflight claim', async () => {
   const { db, out } = paths(); configure(db);
   ghEnqueue(db, 'owner/repo', '123', ghNew());
   const box = openOutbox(out);
-  assert.equal(ghDeliver(db, 'owner/repo', box.sink), 'complete');
+  assert.equal(await ghDeliver(db, 'owner/repo', box.sink), 'complete');
   associate(db, 'owner/repo', '42', bigF, ghNew, cfNew, { kind: 'link' });
   cfEnqueue(db, '42', cfNew);
   const tamper = new DatabaseSync(db);
   tamper.exec("CREATE TRIGGER reject_confirm BEFORE UPDATE OF state ON cf_announcements WHEN NEW.state='sent' BEGIN SELECT RAISE(ABORT,'fail'); END");
   tamper.close();
-  assert.throws(() => cfDeliver(db, '42', box.sink));
+  await assert.rejects(cfDeliver(db, '42', box.sink));
   assert.equal(jobs(db, 'cf_announcements')[0].state, 'inflight');
   assert.equal(messages(out).length, 1);
   assert.ok(linkOrder(messages(out)[0].content));
-  assert.equal(cfDeliver(db, '42', box.sink), 'held: inflight');
+  assert.equal(await cfDeliver(db, '42', box.sink), 'held: inflight');
   box.close();
 });
 
-test('a second file of one release never rewrites an already consolidated message', () => {
+test('a second file of one release never rewrites an already consolidated message', async () => {
   const { db, out } = paths(); configure(db);
   const ghBoth = () => gh(release(1, 'v0'), release(bigR, 'v1'));
   const cfBoth = () => cf(file(1, null), file(bigF, [url('v1')]), file(2, [url('v1')], { displayName: 'File 2', fileDate: '2026-12-02T00:00:00Z' }));
   ghEnqueue(db, 'owner/repo', '123', ghBoth());
   const box = openOutbox(out);
-  assert.equal(ghDeliver(db, 'owner/repo', box.sink), 'complete');
+  assert.equal(await ghDeliver(db, 'owner/repo', box.sink), 'complete');
   associate(db, 'owner/repo', '42', bigF, ghBoth, cfBoth, { kind: 'link' });
   associate(db, 'owner/repo', '42', '2', ghBoth, cfBoth, { kind: 'link' });
   cfEnqueue(db, '42', cfBoth);
-  assert.equal(cfDeliver(db, '42', box.sink), 'complete');
+  assert.equal(await cfDeliver(db, '42', box.sink), 'complete');
   box.close();
   const posts = messages(out);
   assert.equal(posts.length, 2);
@@ -269,24 +269,24 @@ test('a second file of one release never rewrites an already consolidated messag
   assert.notEqual(rows[0].message_id, rows[1].message_id);
 });
 
-test('two already posted paired files leave the later release separate instead of guessing a target', () => {
+test('two already posted paired files leave the later release separate instead of guessing a target', async () => {
   const { db, out } = paths(); configure(db);
   const ghBoth = () => gh(release(1, 'v0'), release(bigR, 'v1'));
   const cfBoth = () => cf(file(1, null), file(bigF, [url('v1')]), file(2, [url('v1')], { displayName: 'File 2' }));
   cfEnqueue(db, '42', cfBoth);
   const box = openOutbox(out);
-  assert.equal(cfDeliver(db, '42', box.sink), 'complete');
+  assert.equal(await cfDeliver(db, '42', box.sink), 'complete');
   associate(db, 'owner/repo', '42', bigF, ghBoth, cfBoth, { kind: 'link' });
   associate(db, 'owner/repo', '42', '2', ghBoth, cfBoth, { kind: 'link' });
   ghEnqueue(db, 'owner/repo', '123', ghBoth());
-  assert.equal(ghDeliver(db, 'owner/repo', box.sink), 'complete');
+  assert.equal(await ghDeliver(db, 'owner/repo', box.sink), 'complete');
   box.close();
   const posts = messages(out);
   assert.equal(posts.length, 3);
   assert.ok(posts.every(post => post.content.includes('Full release:') !== post.content.includes('Full file:')));
 });
 
-test('concurrent consolidation of one message across projects degrades to a separate post without loss', () => {
+test('concurrent consolidation of one message across projects degrades to a separate post without loss', async () => {
   const { db, out } = paths();
   addGithub(db, 'owner/repo', 'GitHub', '123', false, ghBase);
   addCurseForge(db, '42', 'A', '123', { types: ['release'] }, cfBase);
@@ -297,16 +297,16 @@ test('concurrent consolidation of one message across projects degrades to a sepa
   const cf43New = () => cfFor(43, coreFile(1, { modId: 43 }), projectFile(43, 3, [url('v1')]));
   ghEnqueue(db, 'owner/repo', '123', ghNew());
   const box = openOutbox(out);
-  assert.equal(ghDeliver(db, 'owner/repo', box.sink), 'complete');
+  assert.equal(await ghDeliver(db, 'owner/repo', box.sink), 'complete');
   associate(db, 'owner/repo', '42', '2', ghNew, cf42New, { kind: 'link' });
   associate(db, 'owner/repo', '43', '3', ghNew, cf43New, { kind: 'link' });
   cfEnqueue(db, '42', cf42New); cfEnqueue(db, '43', cf43New);
   // a second worker delivering project 43 during the first worker's edit must not rewrite the same message
-  const inner = Object.assign(m => box.sink(m), { outboxId: box.id, edit: (id, m) => {
-    assert.equal(cfDeliver(db, '43', box.sink), 'complete');
+  const inner = Object.assign(m => box.sink(m), { outboxId: box.id, edit: async (id, m) => {
+    assert.equal(await cfDeliver(db, '43', box.sink), 'complete');
     return box.sink.edit(id, m);
   } });
-  assert.equal(cfDeliver(db, '42', inner), 'complete');
+  assert.equal(await cfDeliver(db, '42', inner), 'complete');
   box.close();
   const posts = messages(out);
   assert.equal(posts.length, 2);
@@ -321,16 +321,16 @@ test('concurrent consolidation of one message across projects degrades to a sepa
   state.close();
 });
 
-test('merged content over two thousand characters falls back to separate posts', () => {
+test('merged content over two thousand characters falls back to separate posts', async () => {
   const { db, out } = paths(); configure(db);
   const longGh = () => gh(release(1, 'v0'), release(bigR, 'v1', { body: 'gh '.repeat(600) }));
   const longCf = () => cf(file(1, null), file(bigF, [url('v1')], { changelog: `<p>${'cf '.repeat(600)}</p>` }));
   ghEnqueue(db, 'owner/repo', '123', longGh());
   const box = openOutbox(out);
-  assert.equal(ghDeliver(db, 'owner/repo', box.sink), 'complete');
+  assert.equal(await ghDeliver(db, 'owner/repo', box.sink), 'complete');
   associate(db, 'owner/repo', '42', bigF, longGh, longCf, { kind: 'link' });
   cfEnqueue(db, '42', longCf);
-  assert.equal(cfDeliver(db, '42', box.sink), 'complete');
+  assert.equal(await cfDeliver(db, '42', box.sink), 'complete');
   box.close();
   const posts = messages(out);
   assert.equal(posts.length, 2);

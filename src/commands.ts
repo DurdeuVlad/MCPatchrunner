@@ -10,7 +10,7 @@ export type Option = { name: string; type: number; value?: string | number | boo
 export type Interaction = { type: number; guild_id?: string; channel_id?: string; member?: { permissions?: string; user?: { id?: string } }; data?: { name?: string; options?: Option[] } };
 export type Response = { type: 4; data: { content: string; flags: 64; allowed_mentions: { parse: [] } } };
 export type TestMessage = { channel: string; content: string; allowedMentions: { parse: [] } };
-export type Deps = { readFixture: (ref: SourceRef) => unknown; allowedUserIds?: string[]; testChannels?: string[]; sendTest?: (message: TestMessage) => Outcome };
+export type Deps = { readFixture: (ref: SourceRef) => unknown; allowedUserIds?: string[]; testChannels?: string[]; sendTest?: (message: TestMessage) => Outcome | Promise<Outcome> };
 export const TEST_LABEL = '**[TEST ANNOUNCEMENT — not a real release]**\n';
 type Args = Record<string, string | number | boolean>;
 
@@ -76,7 +76,7 @@ function specOf(a: Args, ref: SourceRef): SourceSpec {
   return { provider: 'curseforge', projectId: ref.projectId, ...base, filters: { types, ...(a.loader === undefined ? {} : { loader: str(a, 'loader') }), ...(a.game_version === undefined ? {} : { gameVersion: str(a, 'game_version') }) } };
 }
 
-export function handleInteraction(path: string, interaction: Interaction, deps: Deps): Response {
+export async function handleInteraction(path: string, interaction: Interaction, deps: Deps): Promise<Response> {
   if (interaction.type !== 2 || interaction.data?.name !== 'patchrunner') return reply('Unsupported interaction.');
   const sub = interaction.data.options?.[0];
   if (!sub || sub.type !== SUB_COMMAND || (interaction.data.options?.length ?? 0) !== 1) return reply(`Choose a subcommand. ${help}`);
@@ -105,7 +105,7 @@ ${previewSource(path, ref, () => deps.readFixture(ref))}`); }
         const a = args(sub, ['provider', 'id', 'channel']), ref = refOf(a), channel = str(a, 'channel');
         if (!deps.sendTest || !deps.testChannels?.includes(channel)) throw new BaselineError('That channel is not an authorized test channel; nothing was sent');
         const body = previewSource(path, ref, () => deps.readFixture(ref)), room = 2000 - TEST_LABEL.length;
-        const outcome = deps.sendTest({ channel, content: TEST_LABEL + (body.length > room ? `${body.slice(0, room - 1)}…` : body), allowedMentions: { parse: [] } });
+        const outcome = await deps.sendTest({ channel, content: TEST_LABEL + (body.length > room ? `${body.slice(0, room - 1)}…` : body), allowedMentions: { parse: [] } });
         if (outcome.state === 'sent') return reply('Labeled test post sent. No release was marked delivered.');
         return reply(outcome.state === 'ambiguous' ? 'Test post outcome is unknown; check the channel. It was not retried and no release state changed.' : 'Test post was not delivered; no release state changed.');
       }

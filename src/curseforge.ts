@@ -300,9 +300,9 @@ export function enqueue(path: string, id: string, readFixture: () => unknown): n
     });
   } finally { db.close(); }
 }
-export function deliver(path: string, id: string, sink: Sink, now = Date.now()/1000): string {
+export async function deliver(path: string, id: string, sink: Sink, now = Date.now()/1000): Promise<string> {
   const project = projectId(id), db = new DatabaseSync(path);
-  try { schema(db); return deliverShared(db,'curseforge',project,sink,now,() => snapshot(db,project).source.enabled); } finally { db.close(); }
+  try { schema(db); return await deliverShared(db,'curseforge',project,sink,now,() => snapshot(db,project).source.enabled); } finally { db.close(); }
 }
 export function resolve(path: string, id: string, fileId: string, resolution: { delivered: string } | { retry: true }, workersStopped: boolean, selectedOutboxId?: string): void {
   const db = new DatabaseSync(path); try { schema(db); resolveShared(db,'curseforge',projectId(id),positiveId(fileId),resolution,workersStopped,selectedOutboxId); } finally { db.close(); }

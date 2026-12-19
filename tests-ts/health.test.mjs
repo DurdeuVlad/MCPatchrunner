@@ -11,7 +11,7 @@ const dir = () => { const d = mkdtempSync(join(tmpdir(), 'mock-health-')); dirs.
 const temp = () => join(dir(), 'state.db');
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-test('errors are classified by kind, HTTP status and system code', () => {
+test('errors are classified by kind, HTTP status and system code', async () => {
   assert.equal(classify(new ProviderError('x', undefined, 401)).kind, 'auth');
   assert.equal(classify(new ProviderError('x', undefined, 403)).kind, 'permission');
   assert.equal(classify(new ProviderError('x', undefined, 404)).kind, 'destination');
@@ -24,7 +24,7 @@ test('errors are classified by kind, HTTP status and system code', () => {
   assert.equal(classify('weird').kind, 'unknown');
 });
 
-test('backoff grows to a cap, jitters within 20 percent and never undercuts rate-limit guidance', () => {
+test('backoff grows to a cap, jitters within 20 percent and never undercuts rate-limit guidance', async () => {
   assert.equal(retryDelaySeconds(1, {}, {}, () => 0), 30);
   assert.equal(retryDelaySeconds(3, {}, {}, () => 0), 120);
   assert.equal(retryDelaySeconds(2, {}, {}, () => 1), 72);
@@ -51,7 +51,7 @@ test('only transient and rate-limit failures are retried, boundedly, using the s
   }
 });
 
-test('secrets are redacted from alert text', () => {
+test('secrets are redacted from alert text', async () => {
   const token = ['MTA1ODg5MjQ3NjIzNDU2Nzg5', 'GaBcDe', 'abcdefghijklmnopqrstuvwxyz0123456789'].join('.');
   for (const secret of [token, 'Bearer abc.def-ghi', 'api_key=sk-live-123', 'x-api-key: abc123', 'Authorization: Basic zzz', 'password = hunter2'])
     assert.doesNotMatch(redact(`failed with ${secret} for user`), /abc123|hunter2|sk-live|zzz|GaBcDe|abc\.def/);
@@ -59,7 +59,7 @@ test('secrets are redacted from alert text', () => {
   assert.equal(redact('x'.repeat(1000)).length, 300);
 });
 
-test('persistent failures alert once, group repeats during the cooldown, and report recovery', () => {
+test('persistent failures alert once, group repeats during the cooldown, and report recovery', async () => {
   const db = temp(), error = new ProviderError('Missing Access with token=abc123', 'permission');
   const first = recordFailure(db, 'github:owner/repo', error, 1000);
   assert.match(first.content, /Alert: github:owner\/repo permission failure — Missing Access with \[redacted\] Action needed/);
@@ -77,7 +77,7 @@ test('persistent failures alert once, group repeats during the cooldown, and rep
   assert.match(recordFailure(db, 'github:owner/repo', error, 99999).content, /Alert:/);
 });
 
-test('transient failures stay quiet until the threshold and silent recovery is not announced', () => {
+test('transient failures stay quiet until the threshold and silent recovery is not announced', async () => {
   const db = temp(), error = new ProviderError('timeout', 'transient');
   assert.equal(recordFailure(db, 'cf:42', error, 1), null);
   assert.equal(recordFailure(db, 'cf:42', error, 2), null);
@@ -104,7 +104,7 @@ test('independent sources continue after one fails, and alerts are tracked per s
   assert.deepEqual(openAlerts(db).map(a => a.kind), ['auth', 'destination']);
 });
 
-test('an unavailable database fails health checks and stops unrecorded sends', () => {
+test('an unavailable database fails health checks and stops unrecorded sends', async () => {
   const root = dir(), good = join(root, 'ok.db'), unusable = join(root, 'a-directory');
   recordFailure(good, 'x', new ProviderError('x', 'auth'), 1);
   assert.deepEqual(healthCheck(good), { ok: true });
@@ -114,6 +114,6 @@ test('an unavailable database fails health checks and stops unrecorded sends', (
   assert.doesNotMatch(JSON.stringify(result), /a-directory/);
   let sends = 0;
   const sink = Object.assign(() => { sends++; return { state: 'sent', messageId: '1' }; }, { outboxId: '00000000-0000-4000-8000-000000000001' });
-  assert.throws(() => deliver(unusable, 'owner/repo', sink));
+  await assert.rejects(deliver(unusable, 'owner/repo', sink));
   assert.equal(sends, 0);
 });

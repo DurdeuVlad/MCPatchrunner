@@ -77,6 +77,19 @@ test('transient errors alert only after repeated failed cycles and exhausted ret
   assert.deepEqual(notes, [0, 0, 1]); assert.equal(attempts, 6);
 });
 
+test('a rejecting sink records an ambiguous job and the next cycle does not resend it', async () => {
+  const db = temp();
+  addSource(db, { provider: 'github', source: 'owner/repo', displayName: 'Repo', channel: '123', filters: { includePrereleases: false } }, () => gh(1));
+  let calls = 0;
+  const sink = Object.assign(async () => { calls++; throw new Error('socket closed'); }, { outboxId: OUTBOX });
+  const providers = { github: async () => gh(1, 2), curseforge: async () => cf(1) };
+  const first = await runCycle(db, base(providers, sink));
+  assert.deepEqual(first.failed, ['github:owner/repo']); assert.equal(calls, 1);
+  assert.deepEqual(counts(db, 'SELECT state FROM announcements'), [['ambiguous']]);
+  await runCycle(db, base(providers, sink));
+  assert.equal(calls, 1); assert.deepEqual(counts(db, 'SELECT state FROM announcements'), [['ambiguous']]);
+});
+
 test('Discord failures raise destination alerts, are not resent automatically, and ambiguous sends stay held', async () => {
   const db = setup(); let mode = 'failed';
   const { sink, sent } = sinkOf(() => mode === 'ok' ? { state: 'sent', messageId: '9' } : { state: mode, reason: `Missing Access token=abc123 (${mode})` });

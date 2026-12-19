@@ -19,7 +19,7 @@ try {
     const added=enqueue(path,project,()=>data);
     const outbox=openOutbox(values['--outbox']);
     let result: string;
-    try { result=deliver(path,project,outbox.sink); } finally { outbox.close(); }
+    try { result=await deliver(path,project,outbox.sink); } finally { outbox.close(); }
     console.log(`Queued ${added} mock file(s); ${result}.`); if (result!=='complete') process.exitCode=1;
   } else throw new Error(usage);
 } catch (error) { console.error(`Mock CurseForge failed: ${error instanceof Error ? error.message : 'unknown error'}`); process.exitCode=1; }

@@ -26,21 +26,21 @@ function assertPrivate(response) {
   assert.ok(response.data.content.length <= 2000);
 }
 
-test('command definition is administrator-only, guild-only and has no credential options', () => {
+test('command definition is administrator-only, guild-only and has no credential options', async () => {
   assert.equal(commandDefinition.default_member_permissions, '8');
   assert.equal(commandDefinition.dm_permission, false);
   assert.doesNotMatch(JSON.stringify(commandDefinition), /token|secret|password|api.?key/i);
   assert.deepEqual(commandDefinition.options.map(o => o.name), ['help', 'list', 'status', 'diagnostics', 'add', 'pause', 'preview', 'test', 'resume']);
 });
 
-test('administrators add, list, pause and resume sources with only private replies', () => {
+test('administrators add, list, pause and resume sources with only private replies', async () => {
   const db = temp();
   const responses = [
-    handleInteraction(db, call('add', addGithub), deps),
-    handleInteraction(db, call('add', { provider: 'curseforge', id: '42', name: 'Mod', channel: '456', types: 'release,beta', loader: 'fabric' }), deps),
-    handleInteraction(db, call('list'), deps), handleInteraction(db, call('status'), deps), handleInteraction(db, call('diagnostics'), deps),
-    handleInteraction(db, call('pause', { provider: 'github', id: 'owner/repo' }), deps),
-    handleInteraction(db, call('resume', { provider: 'github', id: 'owner/repo' }), deps)
+    await handleInteraction(db, call('add', addGithub), deps),
+    await handleInteraction(db, call('add', { provider: 'curseforge', id: '42', name: 'Mod', channel: '456', types: 'release,beta', loader: 'fabric' }), deps),
+    await handleInteraction(db, call('list'), deps), await handleInteraction(db, call('status'), deps), await handleInteraction(db, call('diagnostics'), deps),
+    await handleInteraction(db, call('pause', { provider: 'github', id: 'owner/repo' }), deps),
+    await handleInteraction(db, call('resume', { provider: 'github', id: 'owner/repo' }), deps)
   ];
   responses.forEach(assertPrivate);
   assert.match(text(responses[0]), /baselined; no announcements/);
@@ -51,37 +51,37 @@ test('administrators add, list, pause and resume sources with only private repli
   assert.deepEqual(listSources(db).map(s => s.enabled), [true, true]);
 });
 
-test('unauthorized, non-administrator, malformed-permission and direct-message callers cannot read or mutate', () => {
+test('unauthorized, non-administrator, malformed-permission and direct-message callers cannot read or mutate', async () => {
   const db = temp();
-  handleInteraction(db, call('add', addGithub), deps);
+  await handleInteraction(db, call('add', addGithub), deps);
   for (const member of [{ permissions: '0', user: { id: '2' } }, { permissions: '2147483639', user: { id: '2' } }, { permissions: 'abc', user: { id: '2' } }, { user: { id: '2' } }, { permissions: 8, user: { id: '2' } }, null]) {
     for (const [sub, options] of [['add', { ...addGithub, id: 'other/repo' }], ['pause', { provider: 'github', id: 'owner/repo' }], ['resume', { provider: 'github', id: 'owner/repo' }], ['list', {}], ['status', {}], ['diagnostics', {}]]) {
-      const response = handleInteraction(db, call(sub, options, member), deps);
+      const response = await handleInteraction(db, call(sub, options, member), deps);
       assertPrivate(response);
       assert.match(text(response), /must be a server administrator/);
     }
   }
-  assert.match(text(handleInteraction(db, call('list', {}, { permissions: '8', user: { id: '1' } }, { guild_id: undefined }), deps)), /must be a server administrator/);
+  assert.match(text(await handleInteraction(db, call('list', {}, { permissions: '8', user: { id: '1' } }, { guild_id: undefined }), deps)), /must be a server administrator/);
   assert.deepEqual(getSource(db, { provider: 'github', source: 'owner/repo' }).enabled, true);
   assert.equal(listSources(db).length, 1);
 });
 
-test('an optional user allowlist is enforced in addition to the administrator permission', () => {
+test('an optional user allowlist is enforced in addition to the administrator permission', async () => {
   const db = temp(), restricted = { ...deps, allowedUserIds: ['1'] };
-  assert.match(text(handleInteraction(db, call('list', {}, { permissions: '8', user: { id: '2' } }), restricted)), /must be a server administrator/);
-  assert.match(text(handleInteraction(db, call('list'), restricted)), /No sources configured/);
+  assert.match(text(await handleInteraction(db, call('list', {}, { permissions: '8', user: { id: '2' } }), restricted)), /must be a server administrator/);
+  assert.match(text(await handleInteraction(db, call('list'), restricted)), /No sources configured/);
 });
 
-test('help works for everyone and reveals no configuration', () => {
+test('help works for everyone and reveals no configuration', async () => {
   const db = temp();
-  handleInteraction(db, call('add', addGithub), deps);
-  const response = handleInteraction(db, call('help', {}, { permissions: '0', user: { id: '9' } }), deps);
+  await handleInteraction(db, call('add', addGithub), deps);
+  const response = await handleInteraction(db, call('help', {}, { permissions: '0', user: { id: '9' } }), deps);
   assertPrivate(response);
   assert.match(text(response), /catch_up/);
   assert.doesNotMatch(text(response), /owner\/repo|Repo/);
 });
 
-test('invalid input receives a clear private reply and leaves no state or echoed secrets', () => {
+test('invalid input receives a clear private reply and leaves no state or echoed secrets', async () => {
   const db = temp(), secret = 'MTA1ODg5.secretvalue.token';
   const cases = [
     ['add', { ...addGithub, channel: 'not-a-channel' }, /Invalid mock channel ID/],
@@ -95,27 +95,27 @@ test('invalid input receives a clear private reply and leaves no state or echoed
     ['resume', { provider: 'github', id: 'owner/repo', catch_up: 'yes' }, /true or false/]
   ];
   for (const [sub, options, pattern] of cases) {
-    const response = handleInteraction(db, call(sub, options), deps);
+    const response = await handleInteraction(db, call(sub, options), deps);
     assertPrivate(response);
     assert.match(text(response), pattern, sub);
     assert.doesNotMatch(text(response), /secretvalue/);
   }
-  const broken = handleInteraction(db, call('add', addGithub), { readFixture: () => { throw new TypeError('internal path C:\\secret'); } });
+  const broken = await handleInteraction(db, call('add', addGithub), { readFixture: () => { throw new TypeError('internal path C:\\secret'); } });
   assert.match(text(broken), /command failed/);
   assert.doesNotMatch(text(broken), /secret/);
   assert.deepEqual(listSources(db), []);
 });
 
-test('catch-up bursts need confirmation and malformed routing is refused privately', () => {
+test('catch-up bursts need confirmation and malformed routing is refused privately', async () => {
   const db = temp(), ref = { provider: 'github', id: 'owner/repo' };
   const many = { readFixture: () => gh(...[1, 2, 3, 4, 5, 6, 7].map(release)) };
-  handleInteraction(db, call('add', addGithub), { readFixture: () => gh() });
-  handleInteraction(db, call('pause', ref), deps);
-  assert.match(text(handleInteraction(db, call('resume', { ...ref, catch_up: true }), many)), /confirm burst/);
+  await handleInteraction(db, call('add', addGithub), { readFixture: () => gh() });
+  await handleInteraction(db, call('pause', ref), deps);
+  assert.match(text(await handleInteraction(db, call('resume', { ...ref, catch_up: true }), many)), /confirm burst/);
   assert.equal(getSource(db, { provider: 'github', source: 'owner/repo' }).enabled, false);
-  assert.match(text(handleInteraction(db, call('resume', { ...ref, catch_up: true, confirm_burst: true }), many)), /7 missed announcement/);
+  assert.match(text(await handleInteraction(db, call('resume', { ...ref, catch_up: true, confirm_burst: true }), many)), /7 missed announcement/);
   for (const bad of [{ type: 1 }, { type: 2, data: { name: 'other' } }, call('list', {}, undefined, { data: { name: 'patchrunner', options: [] } }), call('list', {}, undefined, { data: { name: 'patchrunner', options: [{ name: 'list', type: 3, value: 'x' }] } })]) {
-    assertPrivate(handleInteraction(db, bad, deps));
+    assertPrivate(await handleInteraction(db, bad, deps));
   }
 });
 
@@ -123,7 +123,7 @@ test('diagnostics lists open health alerts privately, with secrets already redac
   const { recordFailure, ProviderError } = await import('../dist/health.js');
   const db = temp();
   recordFailure(db, 'github:owner/repo', new ProviderError('Missing Access token=abc123', 'permission'), 1);
-  const response = handleInteraction(db, call('diagnostics'), deps);
+  const response = await handleInteraction(db, call('diagnostics'), deps);
   assertPrivate(response);
   assert.match(text(response), /Open permission alert for github:owner\/repo: 1 failure\(s\) — Missing Access \[redacted\]/);
   assert.doesNotMatch(text(response), /abc123/);
