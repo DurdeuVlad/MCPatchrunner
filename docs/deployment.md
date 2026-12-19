@@ -1,6 +1,6 @@
 # Container deployment (homelab / Coolify)
 
-This describes what exists today: one container running the dashboard API/UI over a SQLite file on a volume. There is **no polling worker, live Discord connection, or provider client yet**, so no bot or provider credentials are consumed. Nothing here was deployed to a real homelab or Coolify instance.
+This describes the dashboard container plus a worker container sharing one SQLite file on a volume. The worker runtime, live provider readers and Discord REST sink are verified against local stub servers; **no live end-to-end Discord poll/post run has been recorded because Discord credentials are not available**. Nothing here was deployed to a real homelab or Coolify instance.
 
 ## Build and run
 
@@ -8,13 +8,14 @@ This describes what exists today: one container running the dashboard API/UI ove
 docker build -t mcpatchrunner .
 docker volume create mcpr-data
 echo "<admin password, 12+ chars>" | docker run --rm -i -v mcpr-data:/data mcpatchrunner node dist/dashboard-cli.js set-password
-docker compose up -d      # or: docker run -d -p 127.0.0.1:8080:8080 -v mcpr-data:/data mcpatchrunner
+docker compose up -d      # starts dashboard and worker; set the worker variables below first
 ```
 
 - The image runs as the unprivileged `node` user; `compose.yaml` adds a read-only root filesystem, dropped capabilities and `no-new-privileges`. Only `/data` is writable.
 - State (`/data/state.db`) holds settings, baselines, seen IDs, delivery history and the admin account, so it survives container restarts and re-creation as long as the volume is kept.
 - The container makes no required inbound connection except the dashboard port, which `compose.yaml` publishes on `127.0.0.1` only. The server speaks plain HTTP: for remote access put a TLS reverse proxy or private network (VPN/tailnet) in front, then set `DASHBOARD_SECURE_COOKIES=1`. Inside the container it listens on `0.0.0.0` (`DASHBOARD_ACCEPT_REMOTE=1`); keep the published port private.
-- Coolify: use the Dockerfile build, mount a persistent volume at `/data`, set the variables below, and put Coolify's proxy (HTTPS) in front.
+- Coolify: use the Dockerfile build, mount a persistent volume at `/data`, set the variables below, and put Coolify's proxy (HTTPS) in front. The compose worker has no published port.
+- `compose.yaml` reads an optional `.env` (`required: false`, raw values). Compose explicitly forwards only the non-secret `POLL_INTERVAL_SECONDS` setting; provider and bot secrets are not automatically passed from the shell. In Coolify or another orchestrator, supply them as platform secrets instead. The compose dashboard remains fixture-only by default; if `LIVE_PROVIDERS=1` is deliberately enabled there, that container also needs the provider keys. Never commit or bake secrets into the image.
 
 ## Configuration
 
@@ -24,12 +25,20 @@ docker compose up -d      # or: docker run -d -p 127.0.0.1:8080:8080 -v mcpr-dat
 | `DASHBOARD_PORT` | `8080` | Listen port |
 | `DASHBOARD_HOST` / `DASHBOARD_ACCEPT_REMOTE` | `0.0.0.0` / `1` | Container-internal bind |
 | `DASHBOARD_SECURE_COOKIES` | unset | `1` when served over HTTPS |
+| `LIVE_PROVIDERS` | unset | `1` makes dashboard add/resume read live GitHub/CurseForge APIs; unset keeps fixture-only behavior |
+| `DISCORD_BOT_TOKEN` | none | Required by `worker serve`; used only as a bot token |
+| `DISCORD_TEST_CHANNEL_ID` / `DISCORD_ALERT_CHANNEL_ID` | none | Snowflake allow-list for posts/alerts; at least one is required unless the escape hatch is set |
+| `DISCORD_ALLOW_ANY_CHANNEL` | unset | `1` disables the channel allow-list; unsafe outside a private test deployment |
+| `GITHUB_TOKEN` | unset | Optional read-only GitHub token; public repositories also work within unauthenticated rate limits |
+| `CURSEFORGE_API_KEY` | none | Required when a CurseForge source is configured |
+| `POLL_INTERVAL_SECONDS` | `300` | Worker poll interval; minimum 60 |
+| `GITHUB_API_BASE` / `CURSEFORGE_API_BASE` / `DISCORD_API_BASE` | provider defaults | **Test-only** local-stub overrides; do not set in deployment |
 
-Bot and provider secrets will be supplied as environment variables or mounted secret files when those integrations exist; they must never be baked into the image or committed.
+Bot and provider secrets are supplied as environment variables or mounted secret files; they must never be baked into the image or committed.
 
 ## Health
 
-`GET /healthz` (unauthenticated, returns only `{"ok":true|false}`) succeeds only if the database file exists, passes an integrity check and accepts a write transaction. It fails with 503 if the file is missing or unreadable and never recreates it. The image `HEALTHCHECK` uses it. Delivery code records its claim in the database before any send, so an unavailable database stops sends rather than allowing unrecorded posts.
+`GET /healthz` (unauthenticated, returns only `{"ok":true|false}`) succeeds only if the database file exists, passes an integrity check and accepts a write transaction. Once a worker heartbeat row exists, it must also be fresh (no older than three poll intervals); deployments without any heartbeat row keep the dashboard-only result. The dashboard image `HEALTHCHECK` uses it, while the worker service uses `node dist/worker-cli.js health`, which requires a fresh heartbeat. Delivery code records its claim in the database before any send, so an unavailable database stops sends rather than allowing unrecorded posts.
 
 ## Backup and restore
 
@@ -51,8 +60,8 @@ docker start <container>
 ## Credential rotation
 
 - Admin password: `echo "<new password>" | docker exec -i <container> node dist/dashboard-cli.js set-password --replace`. This ends every existing session.
-- Bot and provider secrets (future): change the environment value or secret file and restart the container. Revoke the old credential at the provider.
+- Bot and provider secrets: change the environment value or secret file and restart the affected container. Revoke the old credential at the provider.
 
 ## Verified locally
 
-On Docker 29.3.1 with a throwaway volume: image build; `healthy` status; `/healthz` 200; unauthenticated API 401; login and source listing; state retained across `docker restart`; backup, refusal to overwrite, state change, stop, restore (with and without `--force`) returning the earlier state; deleting the database file made `/healthz` return 503 and the `HEALTHCHECK` command exit 1 without recreating the file. Not verified: Coolify, a real homelab, TLS proxying, ARM images, or any live Discord/provider integration.
+On Docker 29.3.1 with a throwaway volume: image build; `healthy` status; `/healthz` 200; unauthenticated API 401; login and source listing; state retained across `docker restart`; backup, refusal to overwrite, state change, stop, restore (with and without `--force`) returning the earlier state; deleting the database file made `/healthz` return 503 and the `HEALTHCHECK` command exit 1 without recreating the file. Not verified: the new compose worker service in Docker, Coolify, a real homelab, TLS proxying, ARM images, or live end-to-end Discord/provider operation. The worker runtime was verified only against local HTTP stub servers; `docker compose config` parses locally but no container was rebuilt or started for this slice.

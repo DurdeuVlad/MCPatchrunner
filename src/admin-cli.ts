@@ -3,22 +3,24 @@ import { join } from 'node:path';
 import { importVerifiedList } from './enroll.js';
 import { describeSettings, setAiSettings, setProjectOverride } from './ai-settings.js';
 import type { SourceRef } from './sources.js';
-import { addSource, checkSource, exportSources, getSource, listSources, pauseSource, resumeSource, retryFailedSource, sourceStatus, type SourceSpec } from './sources.js';
+import { addSource, checkSource, exportSources, getSource, listSources, pauseSource, previewSource, resumeSource, retryFailedSource, sourceStatus, type SourceSpec } from './sources.js';
+import { createLiveProviders, createLiveReaders } from './worker-cli.js';
 
-const help = `MCPatchrunner mock admin CLI (offline fixtures only; no provider is contacted, no secrets are read or printed)
+const help = `MCPatchrunner admin CLI (offline fixtures by default; --live contacts public provider APIs, secrets are never printed)
 
 Usage: admin COMMAND --db PATH [options]
   list                         Show configured sources.
   export                       Print canonical configuration as JSON.
   status                       Show enabled state and delivery counts per source.
-  add     --provider P --id ID --name NAME --channel ID --fixture FILE
+  add     --provider P --id ID --name NAME --channel ID (--fixture FILE | --live)
           [--include-prereleases] (github) | [--types release,beta,alpha] [--loader L] [--game-version V] (curseforge)
-          Baselines existing releases/files first; nothing old is announced.
+          Baselines existing releases/files first; nothing old is announced. Use --live instead of --fixture to read the public provider API.
   pause   --provider P --id ID    Stop posting; checkpoints are kept.
-  resume  --provider P --id ID --fixture FILE [--catch-up [--confirm-burst]]
-          Default SKIPS releases missed while paused (they are baselined, never posted).
+  resume  --provider P --id ID (--fixture FILE | --live) [--catch-up [--confirm-burst]]
+          Default SKIPS releases missed while paused (they are baselined, never posted). --live reads the public provider API.
           --catch-up explicitly queues recent (7 day) missed releases; more than 5 queued needs --confirm-burst.
-  check   --provider P --id ID --fixture FILE [--include-prereleases]  Validate a fixture without writing state.
+  check   --provider P --id ID (--fixture FILE | --live) [--include-prereleases]  Validate input without writing state.
+  preview --provider P --id ID (--fixture FILE | --live)  Print the newest eligible announcement without writing state.
   import  --list FILE --channel ID --fixtures DIR [--dry-run]
           Enrolls only entries with verified ownership, license and evidence; opted-out (enroll: false) entries are skipped; each source is baselined first.
           Fixture files: github_<owner>__<repo>.json, curseforge_<projectId>.json.
@@ -34,7 +36,7 @@ Example: admin add --db state.db --provider github --id owner/repo --name Repo -
 
 class Usage extends Error {}
 const valued = ['--mode', '--luna-model', '--luna-env', '--terra-model', '--terra-env', '--instructions', '--list', '--fixtures', '--db', '--provider', '--id', '--name', '--channel', '--fixture', '--types', '--loader', '--game-version'];
-const flags = ['--include-prereleases', '--catch-up', '--confirm-burst', '--dry-run', '--clear'];
+const flags = ['--include-prereleases', '--catch-up', '--confirm-burst', '--dry-run', '--clear', '--live'];
 function parse(args: string[]): { values: Record<string, string>; on: Set<string> } {
   const values: Record<string, string> = {}, on = new Set<string>();
   for (let i = 0; i < args.length; i++) {
@@ -55,40 +57,57 @@ function ref(values: Record<string, string>): SourceRef {
 const fixture = (values: Record<string, string>) => { need(values, '--fixture'); const file = values['--fixture']!; return () => JSON.parse(readFileSync(file, 'utf8')) as unknown; };
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
-function run(argv: string[]): void {
+async function run(argv: string[]): Promise<void> {
   const [command, ...rest] = argv;
   if (!command || command === '--help' || command === 'help' || rest.includes('--help')) { console.log(help); return; }
   const { values, on } = parse(rest);
   need(values, '--db');
   const db = values['--db']!;
   const only = (...allowed: string[]) => { for (const f of on) if (!allowed.includes(f)) throw new Usage(`${f} does not apply to ${command}`); };
+  const readInput = async (r: SourceRef, changelogs = false): Promise<() => unknown> => {
+    if (!on.has('--live')) return fixture(values);
+    if (values['--fixture']) throw new Usage('--live cannot be combined with --fixture');
+    if (command === 'check' || command === 'preview') {
+      const readers = createLiveReaders(process.env, command === 'preview' ? () => true : () => false);
+      const data = await (r.provider === 'github' ? readers.github(r.source) : readers.curseforge(r.projectId));
+      return () => data;
+    }
+    const live = createLiveProviders(db, process.env, changelogs ? {} : { needChangelog: () => false });
+    try { const data = await (r.provider === 'github' ? live.providers.github(r.source) : live.providers.curseforge(r.projectId)); return () => data; }
+    finally { live.close(); }
+  };
   switch (command) {
     case 'list': only(); print(listSources(db)); break;
     case 'export': only(); print(exportSources(db)); break;
     case 'status': only(); print(sourceStatus(db)); break;
     case 'add': {
-      only('--include-prereleases'); need(values, '--name', '--channel');
+      only('--include-prereleases', '--live'); need(values, '--name', '--channel');
       const r = ref(values), base = { displayName: values['--name']!, channel: values['--channel']! };
       const spec = r.provider === 'github'
         ? { provider: 'github', source: r.source, ...base, filters: { includePrereleases: on.has('--include-prereleases') } }
         : { provider: 'curseforge', projectId: r.projectId, ...base, filters: { types: (values['--types'] ?? 'release').split(','), ...(values['--loader'] ? { loader: values['--loader'] } : {}), ...(values['--game-version'] ? { gameVersion: values['--game-version'] } : {}) } };
       if (r.provider === 'github' && (values['--types'] || values['--loader'] || values['--game-version'])) throw new Usage('--types, --loader and --game-version apply to curseforge only');
       if (r.provider === 'curseforge' && on.has('--include-prereleases')) throw new Usage('--include-prereleases applies to github only');
-      addSource(db, spec as SourceSpec, fixture(values));
+      addSource(db, spec as SourceSpec, await readInput(r));
       console.log('Source added and baselined; no announcements sent.'); break;
     }
     case 'pause': only(); pauseSource(db, ref(values)); console.log('Source paused; checkpoints kept.'); break;
     case 'resume': {
-      only('--catch-up', '--confirm-burst');
+      only('--catch-up', '--confirm-burst', '--live');
       if (on.has('--confirm-burst') && !on.has('--catch-up')) throw new Usage('--confirm-burst requires --catch-up');
-      const queued = resumeSource(db, ref(values), fixture(values), { catchUp: on.has('--catch-up'), confirmBurst: on.has('--confirm-burst') });
+      const r = ref(values), queued = resumeSource(db, r, await readInput(r, on.has('--catch-up')), { catchUp: on.has('--catch-up'), confirmBurst: on.has('--confirm-burst') });
       console.log(on.has('--catch-up') ? `Source resumed; ${queued} missed announcement(s) queued.` : 'Source resumed; missed releases were skipped, not posted.'); break;
     }
+    case 'preview': {
+      only('--live');
+      const r = ref(values);
+      console.log(previewSource(db, r, await readInput(r))); break;
+    }
     case 'check': {
-      only('--include-prereleases');
+      only('--include-prereleases', '--live');
       const r = ref(values), current = (() => { try { return getSource(db, r); } catch { return undefined; } })();
       const filters = current?.filters ?? (r.provider === 'github' ? { includePrereleases: on.has('--include-prereleases') } : undefined);
-      console.log(`Offline fixture check passed: ${checkSource(r, fixture(values), filters)} eligible item(s); no provider contacted.`); break;
+      console.log(`${on.has('--live') ? 'Live provider' : 'Offline fixture'} check passed: ${checkSource(r, await readInput(r), filters)} eligible item(s); ${on.has('--live') ? 'nothing was written' : 'no provider contacted'}.`); break;
     }
     case 'import': {
       only('--dry-run'); need(values, '--list', '--channel', '--fixtures');
@@ -122,7 +141,7 @@ function run(argv: string[]): void {
     default: throw new Usage(`Unknown command: ${command}`);
   }
 }
-try { run(process.argv.slice(2)); }
+try { await run(process.argv.slice(2)); }
 catch (error) {
   console.error(`${error instanceof Usage ? 'Usage error' : 'Failed'}: ${error instanceof Error ? error.message : 'unknown error'}${error instanceof Usage ? '\nRun "admin --help".' : ''}`);
   process.exitCode = error instanceof Usage ? 2 : 1;

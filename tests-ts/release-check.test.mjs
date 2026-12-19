@@ -38,5 +38,5 @@ test('the repository carries a release version, notes and an honest limits runbo
   assert.equal(version, '0.1.0');
   assert.match(readFileSync(`docs/release-notes/${version}.md`, 'utf8'), /not.*been tagged, published or deployed/s);
   const runbook = readFileSync('docs/runbook.md', 'utf8');
-  for (const text of ['does not poll or post anything', 'unverified', 'separate explicit authorization', 'overBudget', 'No real GitHub or CurseForge HTTP client']) assert.ok(runbook.includes(text), text);
+  for (const text of ['no live end-to-end worker poll/post run', 'unverified', 'separate explicit authorization', 'overBudget', 'Real GitHub/CurseForge reader implementations']) assert.ok(runbook.includes(text), text);
 });

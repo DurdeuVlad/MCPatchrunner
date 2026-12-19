@@ -21,7 +21,8 @@
     "db:backup": "node dist/backup-cli.js",
     "release:check": "node scripts/release-check.mjs",
     "build:web": "node scripts/build-web.mjs",
-    "serve:web": "esbuild --serve=127.0.0.1:8000 --servedir=web-dist"
+    "serve:web": "esbuild --serve=127.0.0.1:8000 --servedir=web-dist",
+    "worker": "node --env-file-if-exists=.env dist/worker-cli.js"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

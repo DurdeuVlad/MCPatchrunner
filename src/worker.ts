@@ -66,7 +66,7 @@ export async function runCycle(path: string, deps: CycleDeps): Promise<CycleResu
   } finally { releaseLease(path, deps.owner); }
 }
 /** Repeat cycles until `shouldStop()`; the caller supplies sleep so tests and the entrypoint control timing. */
-export async function runLoop(path: string, deps: CycleDeps, options: { intervalSeconds: number; shouldStop: () => boolean; onCycle?: (result: CycleResult) => void }): Promise<void> {
-  const sleep = deps.sleep ?? ((s: number) => new Promise<void>(r => setTimeout(r, s * 1000)));
-  while (!options.shouldStop()) { options.onCycle?.(await runCycle(path, deps)); if (!options.shouldStop()) await sleep(options.intervalSeconds); }
+export async function runLoop(path: string, deps: CycleDeps, options: { intervalSeconds: number; shouldStop: () => boolean; onCycle?: (result: CycleResult) => void | Promise<void>; sleep?: (seconds: number) => Promise<void> }): Promise<void> {
+  const intervalSleep = options.sleep ?? deps.sleep ?? ((s: number) => new Promise<void>(r => setTimeout(r, s * 1000)));
+  while (!options.shouldStop()) { await options.onCycle?.(await runCycle(path, deps)); if (!options.shouldStop()) await intervalSleep(options.intervalSeconds); }
 }
