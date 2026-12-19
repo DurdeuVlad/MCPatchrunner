@@ -10,7 +10,7 @@ export type Option = { name: string; type: number; value?: string | number | boo
 export type Interaction = { type: number; guild_id?: string; channel_id?: string; member?: { permissions?: string; user?: { id?: string } }; data?: { name?: string; options?: Option[] } };
 export type Response = { type: 4; data: { content: string; flags: 64; allowed_mentions: { parse: [] } } };
 export type TestMessage = { channel: string; content: string; allowedMentions: { parse: [] } };
-export type Deps = { readFixture: (ref: SourceRef) => unknown; allowedUserIds?: string[]; testChannels?: string[]; sendTest?: (message: TestMessage) => Outcome | Promise<Outcome> };
+export type Deps = { readFixture: (ref: SourceRef) => unknown; readSource?: (ref: SourceRef) => Promise<unknown>; allowedUserIds?: string[]; testChannels?: string[]; sendTest?: (message: TestMessage) => Outcome | Promise<Outcome> };
 export const TEST_LABEL = '**[TEST ANNOUNCEMENT — not a real release]**\n';
 type Args = Record<string, string | number | boolean>;
 
@@ -76,6 +76,11 @@ function specOf(a: Args, ref: SourceRef): SourceSpec {
   return { provider: 'curseforge', projectId: ref.projectId, ...base, filters: { types, ...(a.loader === undefined ? {} : { loader: str(a, 'loader') }), ...(a.game_version === undefined ? {} : { gameVersion: str(a, 'game_version') }) } };
 }
 
+async function readerFor(deps: Deps, ref: SourceRef): Promise<() => unknown> {
+  if (deps.readSource) { const data = await deps.readSource(ref); return () => data; }
+  return () => deps.readFixture(ref);
+}
+
 export async function handleInteraction(path: string, interaction: Interaction, deps: Deps): Promise<Response> {
   if (interaction.type !== 2 || interaction.data?.name !== 'patchrunner') return reply('Unsupported interaction.');
   const sub = interaction.data.options?.[0];
@@ -96,15 +101,15 @@ export async function handleInteraction(path: string, interaction: Interaction, 
       }
       case 'add': {
         const a = args(sub, ['provider', 'id', 'name', 'channel', 'include_prereleases', 'types', 'loader', 'game_version']), ref = refOf(a);
-        addSource(path, specOf(a, ref), () => deps.readFixture(ref));
+        addSource(path, specOf(a, ref), await readerFor(deps, ref));
         return reply('Source added and baselined; no announcements were sent.');
       }
       case 'preview': { const ref = refOf(args(sub, ['provider', 'id'])); return reply(`Preview only; nothing was posted or recorded.
-${previewSource(path, ref, () => deps.readFixture(ref))}`); }
+${previewSource(path, ref, await readerFor(deps, ref))}`); }
       case 'test': {
         const a = args(sub, ['provider', 'id', 'channel']), ref = refOf(a), channel = str(a, 'channel');
         if (!deps.sendTest || !deps.testChannels?.includes(channel)) throw new BaselineError('That channel is not an authorized test channel; nothing was sent');
-        const body = previewSource(path, ref, () => deps.readFixture(ref)), room = 2000 - TEST_LABEL.length;
+        const body = previewSource(path, ref, await readerFor(deps, ref)), room = 2000 - TEST_LABEL.length;
         const outcome = await deps.sendTest({ channel, content: TEST_LABEL + (body.length > room ? `${body.slice(0, room - 1)}…` : body), allowedMentions: { parse: [] } });
         if (outcome.state === 'sent') return reply('Labeled test post sent. No release was marked delivered.');
         return reply(outcome.state === 'ambiguous' ? 'Test post outcome is unknown; check the channel. It was not retried and no release state changed.' : 'Test post was not delivered; no release state changed.');
@@ -113,7 +118,7 @@ ${previewSource(path, ref, () => deps.readFixture(ref))}`); }
       case 'resume': {
         const a = args(sub, ['provider', 'id', 'catch_up', 'confirm_burst']), ref = refOf(a), catchUp = flag(a, 'catch_up'), confirmBurst = flag(a, 'confirm_burst');
         if (confirmBurst && !catchUp) throw new BaselineError('confirm_burst requires catch_up');
-        const queued = resumeSource(path, ref, () => deps.readFixture(ref), { catchUp, confirmBurst });
+        const queued = resumeSource(path, ref, await readerFor(deps, ref), { catchUp, confirmBurst });
         return reply(catchUp ? `Source resumed; ${queued} missed announcement(s) queued.` : 'Source resumed; missed releases were skipped, not posted.');
       }
       default: return reply(`Unknown subcommand. ${help}`);

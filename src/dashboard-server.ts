@@ -11,7 +11,7 @@ import { addSource, editSource, listSources, pauseSource, resumeSource, retryAnn
 import { describeSettings, setAiSettings, setProjectOverride, type Env } from './ai-settings.js';
 import { announcements, overview } from './overview.js';
 
-export type ServerOptions = { host?: string; port?: number; secureCookies?: boolean; acceptRemote?: boolean; now?: () => number; log?: (line: string) => void; readFixture?: (ref: SourceRef) => unknown; staticDir?: string; env?: Env };
+export type ServerOptions = { host?: string; port?: number; secureCookies?: boolean; acceptRemote?: boolean; now?: () => number; log?: (line: string) => void; readFixture?: (ref: SourceRef) => unknown; readSource?: (ref: SourceRef) => Promise<unknown>; staticDir?: string; env?: Env };
 const COOKIE = 'mcpr_session', MAX_BODY = 8192;
 const ASSETS: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/index.html': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/app.css': ['app.css', 'text/css; charset=utf-8'] };
 
@@ -52,7 +52,8 @@ function send(res: ServerResponse, status: number, value: unknown, headers: Reco
 
 export function createDashboard(dbPath: string, options: ServerOptions = {}): Server {
   const now = options.now ?? (() => Date.now() / 1000), log = options.log ?? (() => {}), secure = options.secureCookies ? '; Secure' : '';
-  const fixtureFor = (ref: SourceRef) => {
+  const fixtureFor = async (ref: SourceRef) => {
+    if (options.readSource) { const data = await options.readSource(ref); return () => data; }
     const read = options.readFixture;
     if (!read) throw Object.assign(new Error('Provider connections are not configured; nothing was changed'), { status: 501 });
     return () => read(ref);
@@ -91,12 +92,12 @@ export function createDashboard(dbPath: string, options: ServerOptions = {}): Se
         if (url.pathname === '/api/announcements/retry' && method === 'POST') { const input = await body(req) as { ref?: unknown; itemId?: unknown }; retryAnnouncement(dbPath, input?.ref, input?.itemId); return send(res, 200, { ok: true }); }
         if (url.pathname === '/api/sources' && method === 'POST') {
           const spec = await body(req) as Record<string, unknown>, ref = refFrom(spec);
-          addSource(dbPath, spec, fixtureFor(ref)); return send(res, 201, { ok: true });
+          addSource(dbPath, spec, await fixtureFor(ref)); return send(res, 201, { ok: true });
         }
         if (url.pathname === '/api/sources/edit' && method === 'POST') { const input = await body(req) as { ref?: unknown; change?: unknown }; return send(res, 200, { source: editSource(dbPath, input?.ref, input?.change) }); }
         if (url.pathname === '/api/sources/resume' && method === 'POST') {
           const input = await body(req) as { ref?: unknown; catchUp?: unknown; confirmBurst?: unknown }, ref = input?.ref as SourceRef;
-          const queued = resumeSource(dbPath, ref, fixtureFor(ref), { catchUp: input?.catchUp as boolean | undefined, confirmBurst: input?.confirmBurst as boolean | undefined });
+          const queued = resumeSource(dbPath, ref, await fixtureFor(ref), { catchUp: input?.catchUp as boolean | undefined, confirmBurst: input?.confirmBurst as boolean | undefined });
           return send(res, 200, { ok: true, queued });
         }
         return send(res, 404, { error: 'Not found' });
