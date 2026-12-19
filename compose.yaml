@@ -28,6 +28,7 @@ services:
         format: raw
     environment:
       DASHBOARD_DB: /data/state.db
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-300}
     read_only: true
     tmpfs:
       - /tmp
