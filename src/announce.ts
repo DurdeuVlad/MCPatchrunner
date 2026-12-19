@@ -119,7 +119,27 @@ type EditPlan = { messageId: string; content: string };
 function tableExists(db: DatabaseSync, name: string): boolean {
   return db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
 }
-/** Already-sent counterpart jobs explicitly associated with this item. Late, missing or unconfirmed counterparts yield none. */
+function cfMembers(db: DatabaseSync, owner: string, id: bigint): bigint[] {
+  if (!tableExists(db, 'cf_announcement_members')) return [id];
+  const query = db.prepare('SELECT member_file_id FROM cf_announcement_members WHERE project_id=? AND file_id=? ORDER BY member_file_id');
+  query.setReadBigInts(true);
+  const rows = query.all(owner, id);
+  return rows.length ? rows.map(row => row.member_file_id as bigint) : [id];
+}
+function cfAssociation(db: DatabaseSync, owner: string, file: bigint): { owner: string; id: bigint } | null {
+  const assoc = db.prepare('SELECT repository,release_id FROM release_associations WHERE project_id=? AND file_id=?');
+  assoc.setReadBigInts(true);
+  const row = assoc.get(owner, file);
+  return row ? { owner: String(row.repository), id: row.release_id as bigint } : null;
+}
+function consistentCfGroup(db: DatabaseSync, owner: string, id: bigint, repository: string, releaseId: bigint): boolean {
+  const members = cfMembers(db, owner, id);
+  return members.every(file => {
+    const association = cfAssociation(db, owner, file);
+    return association?.owner === repository && association.id === releaseId;
+  });
+}
+/** Already-sent counterpart jobs explicitly associated with this item. Grouped CurseForge posts consolidate only when every member file has the same association. */
 function pairedCandidates(db: DatabaseSync, provider: Provider, owner: string, id: bigint): PairedCandidate[] {
   if (!tableExists(db, 'release_associations')) return [];
   const other: Provider = provider === 'github' ? 'curseforge' : 'github';
@@ -127,10 +147,9 @@ function pairedCandidates(db: DatabaseSync, provider: Provider, owner: string, i
   if (!tableExists(db, t.jobs)) return [];
   const pairs: { owner: string; id: bigint }[] = [];
   if (provider === 'curseforge') {
-    const assoc = db.prepare('SELECT repository,release_id FROM release_associations WHERE project_id=? AND file_id=?');
-    assoc.setReadBigInts(true);
-    const row = assoc.get(owner, id);
-    if (row) pairs.push({ owner: String(row.repository), id: row.release_id as bigint });
+    const members = cfMembers(db, owner, id), associations = members.map(file => cfAssociation(db, owner, file)).filter(row => row !== null);
+    const first = associations[0];
+    if (first && associations.length === members.length && associations.every(row => row.owner === first.owner && row.id === first.id)) pairs.push(first);
   } else {
     const assoc = db.prepare('SELECT project_id,file_id FROM release_associations WHERE repository=? AND release_id=?');
     assoc.setReadBigInts(true);
@@ -140,6 +159,7 @@ function pairedCandidates(db: DatabaseSync, provider: Provider, owner: string, i
   const query = db.prepare(`SELECT channel,state,message_id,content FROM ${t.jobs} WHERE ${t.owner}=? AND ${t.id}=?`);
   for (const pair of pairs) {
     const job = query.get(pair.owner, pair.id);
+    if (other === 'curseforge' && job && !consistentCfGroup(db, pair.owner, pair.id, owner, id)) continue;
     if (job && job.state === 'sent' && typeof job.message_id === 'string' && idPattern.test(job.message_id)) out.push({ provider: other, owner: pair.owner, id: pair.id, channel: String(job.channel), messageId: job.message_id, content: String(job.content) });
   }
   return out;

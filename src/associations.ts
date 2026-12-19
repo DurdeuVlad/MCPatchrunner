@@ -53,8 +53,15 @@ function releaseUrl(repo: string, item: Record<string, unknown>): string {
   return canonical;
 }
 
+function evidenceJobFile(db: DatabaseSync, project: string, file: bigint): bigint {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cf_announcement_members'").get()) return file;
+  const query = db.prepare('SELECT file_id FROM cf_announcement_members WHERE project_id=? AND member_file_id=?');
+  query.setReadBigInts(true);
+  const row = query.get(project, file);
+  return row ? row.file_id as bigint : file;
+}
 function capturedRelease(db: DatabaseSync, repo: string, project: string, file: bigint, byId: Map<bigint, Record<string, unknown>>): [bigint, string] {
-  const stored = readEvidence(db, project, file);
+  const stored = readEvidence(db, project, evidenceJobFile(db, project, file));
   if (!stored || stored.status !== 'unique' || stored.links.length !== 1) throw new BaselineError('Captured file evidence is missing or not unique');
   const wanted = stored.links[0]!, matches = new Map<bigint, string>();
   for (const [id, item] of byId) {
