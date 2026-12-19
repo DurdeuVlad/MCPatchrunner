@@ -13,6 +13,7 @@
     "baseline:mock": "node dist/cli.js",
     "curseforge:mock": "node dist/curseforge-cli.js",
     "announce:mock": "node dist/announce-cli.js",
+    "live:github": "node --env-file-if-exists=.env dist/live/github-cli.js",
     "admin:mock": "node dist/admin-cli.js",
     "dashboard": "node dist/dashboard-cli.js",
     "db:backup": "node dist/backup-cli.js",
