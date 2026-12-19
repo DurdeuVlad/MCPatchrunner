@@ -15,6 +15,7 @@
     "announce:mock": "node dist/announce-cli.js",
     "live:github": "node --env-file-if-exists=.env dist/live/github-cli.js",
     "live:curseforge": "node --env-file-if-exists=.env dist/live/curseforge-cli.js",
+    "live:discord": "node --env-file-if-exists=.env dist/live/discord-cli.js",
     "admin:mock": "node dist/admin-cli.js",
     "dashboard": "node dist/dashboard-cli.js",
     "db:backup": "node dist/backup-cli.js",

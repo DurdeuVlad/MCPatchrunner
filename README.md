@@ -53,6 +53,18 @@ The command baselines each project into a temporary database, prints file counts
 
 When new eligible files of one project have the same release type and identical changelog HTML and their file dates are pairwise within 15 minutes, they produce one grouped post listing every file name and source link. The lowest file ID identifies the durable job and all member IDs are marked seen in the same transaction. Files outside those criteria remain separate posts. Associations are still recorded per file; grouped posts participate in paired-message editing only when every member file has the same association, otherwise they remain separate rather than guessing. Live Discord delivery, visibility transitions and CurseForge rate-limit behavior remain unverified.
 
+## Explicit live Discord test sink
+
+`src/live/discord-rest.ts` implements the live Discord REST `Sink`: it posts and edits channel messages with `allowed_mentions.parse` empty, validates snowflakes and the 1–2,000 character content bound before any request, rejects non-allow-listed channels, maps rate limits to durable `queued` outcomes without hidden sleeping, and treats timeouts, 5xx responses, malformed success bodies and other uncertain outcomes as `ambiguous` rather than resending. Discord `code`/`message` details are truncated and bot tokens are redacted. `loadOrCreateSinkId(dbPath)` persists the sink's stable UUID in the state database, and `sendAdminAlert` sends plain operational alerts with mentions disabled.
+
+The environment helper requires `DISCORD_BOT_TOKEN` and an allow-list built from `DISCORD_TEST_CHANNEL_ID` and/or `DISCORD_ALERT_CHANNEL_ID`; `DISCORD_ALLOW_ANY_CHANNEL=1` is an explicit unsafe override. Unlike the read-only source commands, this command deliberately writes exactly one test message and then edits it in `DISCORD_TEST_CHANNEL_ID` only:
+
+```sh
+npm run live:discord
+```
+
+It refuses to run when the token or test channel is missing. Discord credentials are not currently available in this development environment, so live Discord behavior remains unverified; current evidence comes from local stub-server tests. Do not print or commit the token.
+
 ## Mock announcement delivery
 
 After creating the example baseline above, discover newer fixture releases and write simulated Discord messages to a local SQLite outbox:
