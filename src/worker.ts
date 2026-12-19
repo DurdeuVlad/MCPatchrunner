@@ -3,6 +3,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { deliver as deliverGithub, enqueue as enqueueGithub, transaction, type Sink } from './announce.js';
 import { deliver as deliverForge, enqueue as enqueueForge } from './curseforge.js';
+import { BaselineError } from './baseline.js';
 import { ProviderError, runSources, withRetry, type AlertOptions, type Backoff, type Notification } from './health.js';
 import { getSource, listSources, type SourceConfig } from './sources.js';
 
@@ -35,9 +36,9 @@ export function releaseLease(path: string, owner: string): void {
 }
 /** Wrap the sink so definitive and uncertain Discord outcomes are observed; the wrapped sink still returns each outcome unchanged. */
 function observe(sink: Sink, seen: string[]): Sink {
-  const wrapped = ((message) => { const outcome = sink(message); if (outcome.state === 'failed' || outcome.state === 'ambiguous') seen.push(outcome.reason); return outcome; }) as Sink;
+  const wrapped = (async message => { try { const outcome = await sink(message); if (outcome.state === 'failed' || outcome.state === 'ambiguous') seen.push(outcome.reason); return outcome; } catch (error) { seen.push('Discord send rejected'); throw error; } }) as Sink;
   wrapped.outboxId = sink.outboxId;
-  if (sink.edit) wrapped.edit = (id, message) => { const outcome = sink.edit!(id, message); if (outcome.state === 'failed' || outcome.state === 'ambiguous') seen.push(outcome.reason); return outcome; };
+  if (sink.edit) wrapped.edit = async (id, message) => { try { const outcome = await sink.edit!(id, message); if (outcome.state === 'failed' || outcome.state === 'ambiguous') seen.push(outcome.reason); return outcome; } catch (error) { if (!(error instanceof BaselineError)) seen.push('Discord edit rejected'); throw error; } };
   return wrapped;
 }
 
@@ -56,7 +57,7 @@ export async function runCycle(path: string, deps: CycleDeps): Promise<CycleResu
       if (!current.enabled) return { key, status: 'paused', queued: 0, delivery: 'paused' } as SourceOutcome;
       const seen: string[] = [], sink = observe(deps.sink, seen);
       const queued = source.provider === 'github' ? enqueueGithub(path, source.source, source.channel, data) : enqueueForge(path, source.projectId, () => data);
-      const delivery = source.provider === 'github' ? deliverGithub(path, source.source, sink, now()) : deliverForge(path, source.projectId, sink, now());
+      const delivery = source.provider === 'github' ? await deliverGithub(path, source.source, sink, now()) : await deliverForge(path, source.projectId, sink, now());
       if (seen.length) throw new ProviderError(`Discord delivery problem: ${seen[0]}`, 'destination');
       return { key, status: 'delivered', queued, delivery } as SourceOutcome;
     }, now, deps.alerts);

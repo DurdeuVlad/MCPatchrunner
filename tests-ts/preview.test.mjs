@@ -35,16 +35,16 @@ function dump(path) {
 const text = response => response.data.content;
 const sink = (outcome = { state: 'sent', messageId: '99' }) => { const calls = []; return { calls, sendTest: message => { calls.push(message); return typeof outcome === 'function' ? outcome() : outcome; } }; };
 
-test('preview shows the latest eligible item privately and changes no state', () => {
+test('preview shows the latest eligible item privately and changes no state', async () => {
   const db = setup(), before = dump(db);
-  const gr = handleInteraction(db, call('preview', github), fixtures()), cr = handleInteraction(db, call('preview', forge), fixtures());
+  const gr = await handleInteraction(db, call('preview', github), fixtures()), cr = await handleInteraction(db, call('preview', forge), fixtures());
   for (const response of [gr, cr]) { assert.equal(response.data.flags, 64); assert.deepEqual(response.data.allowed_mentions, { parse: [] }); assert.match(text(response), /nothing was posted or recorded/); }
   assert.match(text(gr), /v3/); assert.doesNotMatch(text(gr), /v2|v1/);
   assert.match(text(cr), /Newest/);
   assert.deepEqual(dump(db), before);
 });
 
-test('preview failures explain the problem and leave state unchanged', () => {
+test('preview failures explain the problem and leave state unchanged', async () => {
   const db = setup(), before = dump(db);
   const cases = [
     [call('preview', { provider: 'github', id: 'other/repo' }), fixtures(), /does not exist/],
@@ -53,24 +53,24 @@ test('preview failures explain the problem and leave state unchanged', () => {
     [call('preview', forge), fixtures({ curseforge: { mod: {} } }), /./],
     [call('preview', github), { readFixture: () => { throw new Error('boom'); } }, /command failed/]
   ];
-  for (const [interaction, deps, pattern] of cases) { const response = handleInteraction(db, interaction, deps); assert.equal(response.data.flags, 64); assert.match(text(response), pattern); }
+  for (const [interaction, deps, pattern] of cases) { const response = await handleInteraction(db, interaction, deps); assert.equal(response.data.flags, 64); assert.match(text(response), pattern); }
   assert.deepEqual(dump(db), before);
 });
 
-test('preview and test require an administrator', () => {
+test('preview and test require an administrator', async () => {
   const db = setup(), before = dump(db), s = sink();
   for (const sub of [['preview', github], ['test', { ...github, channel: '777' }]]) {
-    const response = handleInteraction(db, call(sub[0], sub[1], { permissions: '0', user: { id: '2' } }), { ...fixtures(), testChannels: ['777'], ...s });
+    const response = await handleInteraction(db, call(sub[0], sub[1], { permissions: '0', user: { id: '2' } }), { ...fixtures(), testChannels: ['777'], ...s });
     assert.match(text(response), /must be a server administrator/);
   }
   assert.equal(s.calls.length, 0);
   assert.deepEqual(dump(db), before);
 });
 
-test('a test post goes only to an explicitly authorized channel, is labeled, mention-free and bounded', () => {
+test('a test post goes only to an explicitly authorized channel, is labeled, mention-free and bounded', async () => {
   const db = setup(), before = dump(db), s = sink();
   const deps = { ...fixtures({ github: gh(release(1, old), release(3, fresh, `@everyone <@&5> ${'x'.repeat(5000)}`)) }), testChannels: ['777'], ...s };
-  const response = handleInteraction(db, call('test', { ...github, channel: '777' }), deps);
+  const response = await handleInteraction(db, call('test', { ...github, channel: '777' }), deps);
   assert.match(text(response), /Labeled test post sent\. No release was marked delivered/);
   assert.equal(s.calls.length, 1);
   const [message] = s.calls;
@@ -79,34 +79,34 @@ test('a test post goes only to an explicitly authorized channel, is labeled, men
   assert.ok(message.content.length <= 2000);
   assert.deepEqual(message.allowedMentions, { parse: [] });
   assert.deepEqual(dump(db), before);
-  handleInteraction(db, call('test', { ...forge, channel: '777' }), deps);
+  await handleInteraction(db, call('test', { ...forge, channel: '777' }), deps);
   assert.equal(s.calls.length, 2); assert.ok(s.calls[1].content.startsWith(TEST_LABEL));
   assert.deepEqual(dump(db), before);
 });
 
-test('missing channel authorization or sender refuses before any send', () => {
+test('missing channel authorization or sender refuses before any send', async () => {
   const db = setup(), before = dump(db), s = sink();
   for (const deps of [{ ...fixtures(), ...s }, { ...fixtures(), testChannels: ['777'] }, { ...fixtures(), testChannels: ['777'], ...s }]) {
     for (const channel of ['123', '999', '7777']) {
-      const response = handleInteraction(db, call('test', { ...github, channel }), deps);
+      const response = await handleInteraction(db, call('test', { ...github, channel }), deps);
       assert.match(text(response), /not an authorized test channel; nothing was sent/);
     }
   }
-  assert.match(text(handleInteraction(db, call('test', github), { ...fixtures(), testChannels: ['777'], ...s })), /Option channel must be text/);
+  assert.match(text(await handleInteraction(db, call('test', github), { ...fixtures(), testChannels: ['777'], ...s })), /Option channel must be text/);
   assert.equal(s.calls.length, 0);
   assert.deepEqual(dump(db), before);
 });
 
-test('failed, uncertain and throwing test sends are reported privately without retries or state changes', () => {
+test('failed, uncertain and throwing test sends are reported privately without retries or state changes', async () => {
   const db = setup(), before = dump(db);
-  const run = outcome => { const s = sink(outcome); const response = handleInteraction(db, call('test', { ...github, channel: '777' }), { ...fixtures(), testChannels: ['777'], ...s }); return { response, s }; };
-  const failed = run({ state: 'failed', reason: 'forbidden' }), unknown = run({ state: 'ambiguous', reason: 'timeout' }), thrown = run(() => { throw new Error('socket'); });
+  const run = async outcome => { const s = sink(outcome); const response = await handleInteraction(db, call('test', { ...github, channel: '777' }), { ...fixtures(), testChannels: ['777'], ...s }); return { response, s }; };
+  const failed = await run({ state: 'failed', reason: 'forbidden' }), unknown = await run({ state: 'ambiguous', reason: 'timeout' }), thrown = await run(() => { throw new Error('socket'); });
   assert.match(text(failed.response), /not delivered/); assert.match(text(unknown.response), /unknown.*not retried/); assert.match(text(thrown.response), /command failed/);
   for (const r of [failed, unknown, thrown]) { assert.equal(r.s.calls.length, 1); assert.equal(r.response.data.flags, 64); }
   assert.deepEqual(dump(db), before);
 });
 
-test('the command definition exposes preview and test with the channel as a required option', () => {
+test('the command definition exposes preview and test with the channel as a required option', async () => {
   const test_ = commandDefinition.options.find(o => o.name === 'test');
   assert.ok(commandDefinition.options.some(o => o.name === 'preview'));
   assert.ok(test_.options.find(o => o.name === 'channel').required);

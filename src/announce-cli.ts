@@ -24,7 +24,7 @@ try {
     else throw new Error('Confirm delivery or explicitly confirm no delivery before retry');
   } else if (flags.has('--retry-uncertain') || values['--delivered'] || flags.has('--workers-stopped') || flags.has('--confirm-not-delivered')) throw new Error(usage);
   if (flags.has('--retry-failed')) retryFailed(path,repo);
-  const result=deliver(path,repo,outbox.sink);
+  const result=await deliver(path,repo,outbox.sink);
   console.log(`Queued ${added} release(s); ${result}.`); if (result!=='complete') process.exitCode=1;
   } finally { outbox.close(); }
 } catch (e) { console.error(`Mock announcement failed: ${e instanceof Error ? e.message : 'unknown error'}`); process.exitCode=1; }

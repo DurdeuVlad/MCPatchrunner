@@ -5,7 +5,7 @@ import { ensureSettings, settingsSnapshot } from './config.js';
 type Job = { release_id: bigint; channel: string; content: string; state: string; retry_at: number };
 export type Outcome = { state: 'sent'; messageId: string } | { state: 'queued'; retryAt: number } | { state: 'failed' | 'ambiguous'; reason: string };
 export type Message = { channel: string; content: string; allowedMentions: { parse: never[] } };
-export type Sink = ((message: Message) => Outcome) & { outboxId: string; edit?: (messageId: string, message: Message) => Outcome };
+export type Sink = ((message: Message) => Outcome | Promise<Outcome>) & { outboxId: string; edit?: (messageId: string, message: Message) => Outcome | Promise<Outcome> };
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const idPattern = /^[1-9][0-9]{0,19}$/;
 export function setup(db: DatabaseSync) {
@@ -174,7 +174,7 @@ function planEdit(db: DatabaseSync, provider: Provider, owner: string, row: Job,
   return { messageId: target.messageId, content: merged };
 }
 /** Internal fixed-table policy shared by both mocked providers. */
-export function deliverShared(db: DatabaseSync, provider: Provider, owner: string, sink: Sink, now: number, isEnabled: () => boolean): string {
+export async function deliverShared(db: DatabaseSync, provider: Provider, owner: string, sink: Sink, now: number, isEnabled: () => boolean): Promise<string> {
   const t = tables[provider];
   bindingSchema(db);
   mergeSchema(db);
@@ -198,8 +198,8 @@ export function deliverShared(db: DatabaseSync, provider: Provider, owner: strin
     const plan = 'edit' in job ? job.edit as EditPlan | undefined : undefined;
     let outcome: Outcome | null = null;
     if (plan) {
-      try { outcome = sink.edit!(plan.messageId, { channel: job.channel, content: plan.content, allowedMentions: { parse: [] } }); }
-      catch (error) { if (!(error instanceof BaselineError)) return 'held: inflight'; }
+      try { outcome = await sink.edit!(plan.messageId, { channel: job.channel, content: plan.content, allowedMentions: { parse: [] } }); }
+      catch (error) { if (!(error instanceof BaselineError)) outcome = { state: 'ambiguous', reason: 'Sink edit outcome is uncertain' }; }
       if (outcome) {
         if (outcome.state === 'sent' && (outcome.messageId !== plan.messageId || !idPattern.test(outcome.messageId))) outcome = { state: 'ambiguous', reason: 'Invalid mock edit receipt' };
         if (outcome.state === 'queued' && (!Number.isFinite(outcome.retryAt) || outcome.retryAt <= now)) outcome = { state: 'failed', reason: 'Invalid retry time' };
@@ -208,8 +208,8 @@ export function deliverShared(db: DatabaseSync, provider: Provider, owner: strin
     }
     const fellBack = plan !== undefined && outcome === null;
     if (!outcome) {
-      try { outcome = sink({ channel: job.channel, content: job.content, allowedMentions: { parse: [] } }); }
-      catch { return 'held: inflight'; }
+      try { outcome = await sink({ channel: job.channel, content: job.content, allowedMentions: { parse: [] } }); }
+      catch { outcome = { state: 'ambiguous', reason: 'Sink outcome is uncertain' }; }
       if (outcome.state === 'sent' && !idPattern.test(outcome.messageId)) outcome = { state: 'ambiguous', reason: 'Invalid mock receipt' };
       if (outcome.state === 'queued' && (!Number.isFinite(outcome.retryAt) || outcome.retryAt <= now)) outcome = { state: 'failed', reason: 'Invalid retry time' };
     }
@@ -237,9 +237,9 @@ export function retryFailedShared(db: DatabaseSync, provider: Provider, owner: s
   const t = tables[provider];
   transaction(db, () => db.prepare(`UPDATE ${t.jobs} SET state='queued',reason=NULL,retry_at=0 WHERE ${t.owner}=? AND state='failed'`).run(owner));
 }
-export function deliver(path: string, inputRepo: string, sink: Sink, now = Date.now() / 1000): string {
+export async function deliver(path: string, inputRepo: string, sink: Sink, now = Date.now() / 1000): Promise<string> {
   const repo = repositoryName(inputRepo), db = new DatabaseSync(path);
-  try { setup(db); return deliverShared(db, 'github', repo, sink, now, () => {
+  try { setup(db); return await deliverShared(db, 'github', repo, sink, now, () => {
     const destination = db.prepare('SELECT channel FROM destinations WHERE repository=?').get(repo);
     if (typeof destination?.channel !== 'string') throw new BaselineError('Source is unconfigured');
     ensureSettings(db, repo, destination.channel);
