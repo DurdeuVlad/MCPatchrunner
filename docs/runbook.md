@@ -16,7 +16,7 @@ Source configuration for GitHub repositories and CurseForge projects with baseli
 ## Setup checklist for when live integrations are added
 
 1. **Discord bot**: create an application and bot in a test server first. Expected minimal channel permissions are View Channel and Send Messages in the destination channel (the bot edits only its own messages); keep mentions disabled (the code sends `allowed_mentions: {parse: []}`). Register the administrator-only `/patchrunner` command from `commandDefinition`. Treat these permissions as an expectation to confirm, not a tested fact.
-2. **CurseForge**: a Core API key from CurseForge's key application process is required; an author upload token is not a Core key. Supply it only as a deployment secret.
+2. **CurseForge**: a Core API key is required, generated in the [CurseForge for Studios console](https://console.curseforge.com/#/api-keys) (see [research](research/curseforge.md) for what is unconfirmed about eligibility); an author upload token is not a Core key. Supply it only as a deployment secret.
 3. **GitHub**: public repositories can be read without a token but are rate limited; a read-only token, if used, is a deployment secret.
 4. **Secrets**: environment variables or mounted secret files only; never in the image, the repository, instructions text or logs. AI roles store only the *name* of the variable that holds a key.
 5. **Optional AI**: default is basic text. Turning AI on sends the selected release evidence and your instructions to the hosted provider (shown in the dashboard/CLI disclosure). Review cost with the provider; the worker has no spending cap yet.
