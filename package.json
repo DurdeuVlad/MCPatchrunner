@@ -24,7 +24,8 @@
     "serve:web": "esbuild --serve=127.0.0.1:8000 --servedir=web-dist",
     "worker": "node --env-file-if-exists=.env dist/worker-cli.js",
     "live:gateway": "node --env-file-if-exists=.env dist/live/discord-gateway-cli.js",
-    "live:proof": "node --env-file-if-exists=.env scripts/live-proof.mjs"
+    "live:proof": "node --env-file-if-exists=.env scripts/live-proof.mjs",
+    "ai:eval": "node --env-file-if-exists=.env scripts/ai-eval-capture.mjs"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
