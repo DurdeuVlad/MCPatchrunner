@@ -3,6 +3,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { deliver as deliverGithub, enqueue as enqueueGithub, transaction, type Sink } from './announce.js';
 import { deliver as deliverForge, enqueue as enqueueForge } from './curseforge.js';
+import { autoAssociate } from './associations.js';
 import { BaselineError } from './baseline.js';
 import { ProviderError, runSources, withRetry, type AlertOptions, type Backoff, type Notification } from './health.js';
 import { getSource, listSources, type SourceConfig } from './sources.js';
@@ -10,7 +11,7 @@ import { getSource, listSources, type SourceConfig } from './sources.js';
 export type Providers = { github(repository: string): Promise<unknown>; curseforge(projectId: string): Promise<unknown> };
 export type CycleDeps = {
   providers: Providers; sink: Sink; owner: string; now?: () => number; sleep?: (seconds: number) => Promise<void>;
-  maxAttempts?: number; backoff?: Backoff; alerts?: AlertOptions; leaseSeconds?: number;
+  maxAttempts?: number; backoff?: Backoff; alerts?: AlertOptions; leaseSeconds?: number; log?: (line: string) => void;
 };
 export type SourceOutcome = { key: string; status: 'paused' | 'delivered'; queued: number; delivery: string };
 export type CycleResult = { ran: boolean; reason?: string; outcomes: SourceOutcome[]; notifications: Notification[]; failed: string[] };
@@ -48,20 +49,28 @@ export async function runCycle(path: string, deps: CycleDeps): Promise<CycleResu
   if (!acquireLease(path, deps.owner, now(), deps.leaseSeconds ?? 300)) return { ran: false, reason: 'Another worker holds the lease', outcomes: [], notifications: [], failed: [] };
   try {
     const sources = new Map(listSources(path).map(s => [keyOf(s), s]));
+    const orderedKeys = [...sources.values()].sort((a, b) => a.provider === b.provider ? 0 : a.provider === 'github' ? -1 : 1).map(keyOf);
+    const fetched = new Map<string, unknown>();
     const failures: string[] = [], outcomes: SourceOutcome[] = [];
-    const { notifications, results } = await runSources(path, [...sources.keys()], async key => {
+    const { notifications, results } = await runSources(path, orderedKeys, async key => {
       const source = sources.get(key)!;
       if (!source.enabled) return { key, status: 'paused', queued: 0, delivery: 'paused' } as SourceOutcome;
       const data = await withRetry(() => source.provider === 'github' ? deps.providers.github(source.source) : deps.providers.curseforge(source.projectId), { sleep, ...(deps.maxAttempts === undefined ? {} : { maxAttempts: deps.maxAttempts }), ...(deps.backoff ? { backoff: deps.backoff } : {}) });
+      fetched.set(key, data);
       const current = getSource(path, source.provider === 'github' ? { provider: 'github', source: source.source } : { provider: 'curseforge', projectId: source.projectId });
       if (!current.enabled) return { key, status: 'paused', queued: 0, delivery: 'paused' } as SourceOutcome;
       const seen: string[] = [], sink = observe(deps.sink, seen);
       const queued = source.provider === 'github' ? enqueueGithub(path, source.source, source.channel, data) : enqueueForge(path, source.projectId, () => data);
+      if (source.provider === 'curseforge') autoAssociate(path, source.projectId, repository => {
+        const paired = fetched.get(`github:${repository}`);
+        if (paired === undefined) throw new Error('paired GitHub data is unavailable in this cycle');
+        return paired;
+      }, () => data, deps.log);
       const delivery = source.provider === 'github' ? await deliverGithub(path, source.source, sink, now()) : await deliverForge(path, source.projectId, sink, now());
       if (seen.length) throw new ProviderError(`Discord delivery problem: ${seen[0]}`, 'destination');
       return { key, status: 'delivered', queued, delivery } as SourceOutcome;
     }, now, deps.alerts);
-    for (const key of sources.keys()) { const r = results.get(key); if (r) outcomes.push(r); else failures.push(key); }
+    for (const key of orderedKeys) { const r = results.get(key); if (r) outcomes.push(r); else failures.push(key); }
     return { ran: true, outcomes, notifications, failed: failures };
   } finally { releaseLease(path, deps.owner); }
 }
