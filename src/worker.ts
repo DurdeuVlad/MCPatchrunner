@@ -5,13 +5,14 @@ import { deliver as deliverGithub, enqueue as enqueueGithub, transaction, type S
 import { deliver as deliverForge, enqueue as enqueueForge } from './curseforge.js';
 import { autoAssociate } from './associations.js';
 import { BaselineError } from './baseline.js';
-import { ProviderError, runSources, withRetry, type AlertOptions, type Backoff, type Notification } from './health.js';
+import { ProviderError, redact, runSources, withRetry, type AlertOptions, type Backoff, type Notification } from './health.js';
 import { getSource, listSources, type SourceConfig } from './sources.js';
 
 export type Providers = { github(repository: string): Promise<unknown>; curseforge(projectId: string): Promise<unknown> };
+export type AiEnhancer = { queuedIds?(path: string, source: SourceConfig): Set<string>; enhance(path: string, source: SourceConfig, data: unknown, priorQueued?: ReadonlySet<string>): Promise<void> };
 export type CycleDeps = {
   providers: Providers; sink: Sink; owner: string; now?: () => number; sleep?: (seconds: number) => Promise<void>;
-  maxAttempts?: number; backoff?: Backoff; alerts?: AlertOptions; leaseSeconds?: number; log?: (line: string) => void;
+  maxAttempts?: number; backoff?: Backoff; alerts?: AlertOptions; leaseSeconds?: number; log?: (line: string) => void; ai?: AiEnhancer;
 };
 export type SourceOutcome = { key: string; status: 'paused' | 'delivered'; queued: number; delivery: string };
 export type CycleResult = { ran: boolean; reason?: string; outcomes: SourceOutcome[]; notifications: Notification[]; failed: string[] };
@@ -60,7 +61,10 @@ export async function runCycle(path: string, deps: CycleDeps): Promise<CycleResu
       const current = getSource(path, source.provider === 'github' ? { provider: 'github', source: source.source } : { provider: 'curseforge', projectId: source.projectId });
       if (!current.enabled) return { key, status: 'paused', queued: 0, delivery: 'paused' } as SourceOutcome;
       const seen: string[] = [], sink = observe(deps.sink, seen);
+      let priorQueued: ReadonlySet<string> | undefined;
+      try { priorQueued = deps.ai?.queuedIds?.(path, source) ?? new Set<string>(); } catch (error) { deps.log?.(`AI enhancement skipped: ${redact(error instanceof Error ? error.message : 'unknown error')}`); }
       const queued = source.provider === 'github' ? enqueueGithub(path, source.source, source.channel, data) : enqueueForge(path, source.projectId, () => data);
+      if (priorQueued) try { await deps.ai?.enhance(path, source, data, priorQueued); } catch (error) { deps.log?.(`AI enhancement failed: ${redact(error instanceof Error ? error.message : 'unknown error')}`); }
       if (source.provider === 'curseforge') autoAssociate(path, source.projectId, repository => {
         const paired = fetched.get(`github:${repository}`);
         if (paired === undefined) throw new Error('paired GitHub data is unavailable in this cycle');

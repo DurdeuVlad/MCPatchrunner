@@ -33,9 +33,13 @@ docker compose up -d      # starts dashboard and worker; set the worker variable
 | `GITHUB_TOKEN` | unset | Optional read-only GitHub token; public repositories also work within unauthenticated rate limits |
 | `CURSEFORGE_API_KEY` | none | Required when a CurseForge source is configured |
 | `POLL_INTERVAL_SECONDS` | `300` | Worker poll interval; minimum 60 |
-| `GITHUB_API_BASE` / `CURSEFORGE_API_BASE` / `DISCORD_API_BASE` | provider defaults | **Test-only** local-stub overrides; do not set in deployment |
+| `OPENAI_API_KEY` | none | Optional hosted-model key when AI mode is configured; roles may instead name another environment variable |
+| `AI_BUDGET_USD` / `AI_PRICES_JSON` | none | Positive UTC monthly AI spend cap and per-model input/output prices; without them AI fails closed |
+| `AI_ALLOW_UNPRICED` | unset | `1` permits models missing from `AI_PRICES_JSON`; unsafe because exact cost cannot be tracked |
+| `LUNA_MODEL` / `TERRA_MODEL` | unset | Optional deployment overrides for the persisted role models |
+| `GITHUB_API_BASE` / `CURSEFORGE_API_BASE` / `DISCORD_API_BASE` / `OPENAI_API_BASE` | provider defaults | **Test-only** local-stub overrides; do not set in deployment |
 
-Bot and provider secrets are supplied as environment variables or mounted secret files; they must never be baked into the image or committed.
+Bot, provider and AI secrets are supplied as environment variables or mounted secret files; they must never be baked into the image or committed.
 
 ## Health
 
