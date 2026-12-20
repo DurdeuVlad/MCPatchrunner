@@ -65,6 +65,10 @@ npm run live:discord
 
 It refuses to run when the token or test channel is missing. Discord credentials are not currently available in this development environment, so live Discord behavior remains unverified; current evidence comes from local stub-server tests. Do not print or commit the token.
 
+## Discord Gateway transport
+
+`src/live/discord-gateway.ts` implements the Discord Gateway connection lifecycle: authenticated gateway lookup, IDENTIFY with intents 0, heartbeats and ACK-miss recovery, session resume, invalid-session handling, bounded jittered reconnect backoff, fatal close-code handling, sequence tracking, redacted logs, and clean shutdown. It only transports dispatches through `onDispatch`; slash-command interaction handling and REST replies are the separate L5b slice. No Discord credentials are available here, so the transport is verified only against a fake WebSocket and stubbed REST lookup; live gateway behavior remains unverified.
+
 ## Mock announcement delivery
 
 After creating the example baseline above, discover newer fixture releases and write simulated Discord messages to a local SQLite outbox:
