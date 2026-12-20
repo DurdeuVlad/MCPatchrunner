@@ -30,6 +30,7 @@ docker compose up -d      # starts dashboard and worker; set the worker variable
 | `DISCORD_TEST_CHANNEL_ID` / `DISCORD_ALERT_CHANNEL_ID` | none | Snowflake allow-list for posts/alerts; at least one is required unless the escape hatch is set |
 | `DISCORD_ALLOW_ANY_CHANNEL` | unset | `1` disables the channel allow-list; unsafe outside a private test deployment |
 | `DISCORD_APPLICATION_ID` / `DISCORD_GUILD_ID` / `DISCORD_ADMIN_USER_ID` | none | Optional gateway slash-command registration and interaction bridge; the worker enables it only when all three are set. Admin IDs may be comma-separated |
+| `DISCORD_MESSAGE_FORMAT` | `text` | `embed` lays each stored announcement out as a Discord embed: title, notes, Minecraft/loader/release-type fields, link buttons for GitHub and CurseForge, plus the per-source color, banner and logo set with `admin look`. Alerts stay plain text. `text` posts the stored text unchanged |
 | `GITHUB_TOKEN` | unset | Optional read-only GitHub token; public repositories also work within unauthenticated rate limits |
 | `CURSEFORGE_API_KEY` | none | Required when a CurseForge source is configured |
 | `POLL_INTERVAL_SECONDS` | `300` | Worker poll interval; minimum 60 |

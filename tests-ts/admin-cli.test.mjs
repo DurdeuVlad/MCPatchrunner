@@ -85,3 +85,14 @@ test('catch-up bursts need confirmation and retry-failed never retries ambiguous
   assert.equal(retried.status, 0); assert.match(retried.stdout, /1 ambiguous send\(s\) were NOT retried/);
   assert.deepEqual(json(cli('status', '--db', db))[0].announcements, { queued: 5, inflight: 0, sent: 0, ambiguous: 1, failed: 0 });
 });
+
+test('look sets, shows and clears the embed presentation and rejects unsafe input', () => {
+  const { db } = workspace();
+  assert.deepEqual(json(cli('look', '--db', db, '--provider', 'curseforge', '--id', '1689020', '--color', '#3BA55C', '--image', 'https://raw.githubusercontent.com/o/r/main/banner.png')), { color: 0x3ba55c, imageUrl: 'https://raw.githubusercontent.com/o/r/main/banner.png' });
+  assert.deepEqual(json(cli('look', '--db', db, '--provider', 'curseforge', '--id', '1689020')), { color: 0x3ba55c, imageUrl: 'https://raw.githubusercontent.com/o/r/main/banner.png' });
+  const bad = cli('look', '--db', db, '--provider', 'curseforge', '--id', '1689020', '--image', 'http://example.com/a.png');
+  assert.equal(bad.status, 1); assert.match(bad.stderr, /https/);
+  assert.equal(cli('look', '--db', db, '--provider', 'curseforge', '--id', '1689020', '--clear', '--color', '#000000').status, 2);
+  assert.equal(cli('look', '--db', db, '--provider', 'curseforge', '--id', '1689020', '--clear').status, 0);
+  assert.deepEqual(json(cli('look', '--db', db, '--provider', 'curseforge', '--id', '1689020')), {});
+});

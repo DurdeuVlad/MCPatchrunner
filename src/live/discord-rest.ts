@@ -2,11 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { transaction, type Message, type Outcome, type Sink } from '../announce.js';
 import { ProviderError, redact } from '../health.js';
+import { embedPayload } from '../discord-embed.js';
 
 export type DiscordOptions = {
   token: string; fetch?: typeof fetch; timeoutMs?: number; baseUrl?: string;
   allowedChannels?: string[]; allowAnyChannel?: boolean; outboxId?: string;
   sleep?: (seconds: number) => Promise<void>;
+  /** 'text' (default) posts the stored text as-is; 'embed' lays the same text out as an embed with link buttons. */
+  format?: 'text' | 'embed';
 };
 type UnknownRecord = Record<string, unknown>;
 const snowflakePattern = /^[1-9][0-9]{0,19}$/;
@@ -68,6 +71,8 @@ export function createDiscordSink(options: DiscordOptions): Sink {
   const outboxId = options.outboxId ?? randomUUID();
   if (!uuidPattern.test(outboxId)) throw new ProviderError('Invalid Discord sink identity', 'unknown');
   const base = normalizeBase(options.baseUrl), allowAny = options.allowAnyChannel === true;
+  const format = options.format ?? 'text';
+  if (format !== 'text' && format !== 'embed') throw new ProviderError('Invalid Discord message format', 'unknown');
   const allowed = new Set(options.allowedChannels ?? []);
   for (const channel of allowed) if (!validSnowflake(channel)) throw new ProviderError('Invalid Discord channel allow-list', 'unknown');
 
@@ -85,7 +90,7 @@ export function createDiscordSink(options: DiscordOptions): Sink {
           'User-Agent': 'DiscordBot (https://github.com/DurdeuVlad/MCPatchrunner, 0.1.0)',
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ content: message.content, allowed_mentions: { parse: [] } }),
+        body: JSON.stringify(format === 'embed' && message.embed !== false ? embedPayload(message.content, message.look) : { content: message.content, allowed_mentions: { parse: [] } }),
         redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs)
       });
@@ -143,10 +148,12 @@ export function discordSinkFromEnv(env: Environment = process.env, options: Envi
   for (const id of ids) if (!validSnowflake(id)) throw new ProviderError('Discord channel environment values must be snowflake IDs', 'unknown');
   const allowAny = env.DISCORD_ALLOW_ANY_CHANNEL === '1';
   if (!allowAny && !ids.length) throw new ProviderError('Discord channel allow-list is empty; set DISCORD_TEST_CHANNEL_ID or DISCORD_ALERT_CHANNEL_ID, or explicitly set DISCORD_ALLOW_ANY_CHANNEL=1', 'unknown');
-  return createDiscordSink({ ...options, token, allowedChannels: ids, allowAnyChannel: allowAny });
+  const format = env.DISCORD_MESSAGE_FORMAT?.trim() || 'text';
+  if (format !== 'text' && format !== 'embed') throw new ProviderError('DISCORD_MESSAGE_FORMAT must be text or embed', 'unknown');
+  return createDiscordSink({ ...options, token, allowedChannels: ids, allowAnyChannel: allowAny, format });
 }
 
 /** Send one plain operational alert with mentions disabled. */
 export async function sendAdminAlert(sink: Sink, channel: string, text: string): Promise<Outcome> {
-  return sink({ channel, content: text, allowedMentions: { parse: [] } });
+  return sink({ channel, content: text, allowedMentions: { parse: [] }, embed: false });
 }
