@@ -6,7 +6,7 @@ import type { ModelProvider, Report } from './luna.js';
 
 export const COPY_LIMITS = { headline: 120, summary: 300, bullet: 200, bullets: 6, warnings: 5, message: 2000, excerpt: 1500 };
 export type TerraConfig = { enabled: boolean; model: string; style: string; timeoutMs?: number; overBudget?: boolean };
-export type Context = { displayName: string; tag: string; links: string[]; compatibility?: string };
+export type Context = { displayName: string; tag: string; links: string[]; compatibility?: string; linkLabels?: string[] };
 export type Copy = { version: 1; headline: string; summary: string; bullets: { text: string; evidence: string[] }[]; warnings: string[] };
 export type WriteResult = { mode: 'ai' | 'basic'; content: string; attempts: number; reason?: string };
 
@@ -39,19 +39,23 @@ export function validateCopy(value: unknown, allowed: Set<string>): Copy {
 export function compose(copy: Copy, report: Report, ctx: Context): string | null {
   const warnings = [...new Set([...report.warnings, ...copy.warnings])];
   const build = (n: number) => [`**${ctx.displayName} — ${ctx.tag}**`, copy.headline, copy.summary, ...copy.bullets.slice(0, n).map(b => `• ${b.text}`),
-    ...(warnings.length ? ['Warnings:', ...warnings.map(w => `⚠ ${w}`)] : []), ...(ctx.compatibility ? [`Compatibility: ${ctx.compatibility}`] : []), ...ctx.links.map((l, i) => `${i === 0 ? 'Full release' : 'Also on'}: ${l}`)].join('\n');
+    ...(warnings.length ? ['Warnings:', ...warnings.map(w => `⚠ ${w}`)] : []), ...(ctx.compatibility ? [`Compatibility: ${ctx.compatibility}`] : []), ...ctx.links.map((l, i) => `${ctx.linkLabels?.[i] ?? (i === 0 ? 'Full release' : 'Also on')}: ${l}`)].join('\n');
   for (let n = copy.bullets.length; n >= 0; n--) { const text = build(n); if (text.length <= COPY_LIMITS.message) return text; }
   return null;
 }
 const basic = (content: string, attempts: number, reason: string): WriteResult => ({ mode: 'basic', content, attempts, reason });
 
+/** Canonical Terra prompt input for the validated report and cited excerpts. */
+export function terraInput(report: Report, pack: EvidencePack): string {
+  return `${PROMPT_PREAMBLE}\n${JSON.stringify({ report, excerpts: excerpts(report, pack) })}`;
+}
 export async function writeAnnouncement(report: Report, pack: EvidencePack, ctx: Context, config: TerraConfig, provider: ModelProvider, basicContent: string): Promise<WriteResult> {
   if (!config.enabled) return basic(basicContent, 0, 'AI writing is disabled');
   if (config.overBudget) return basic(basicContent, 0, 'AI budget exhausted');
   const shown = excerpts(report, pack);
   if (!report.changes.length || !shown.length) return basic(basicContent, 0, 'The report has no supported changes to write about');
   const allowed = new Set(shown.map(e => e.id)), timeoutMs = config.timeoutMs ?? 30000;
-  const input = `${PROMPT_PREAMBLE}\n${JSON.stringify({ report, excerpts: shown })}`;
+  const input = terraInput(report, pack);
   let problem = '';
   for (let attempt = 1; attempt <= 2; attempt++) {
     const controller = new AbortController();

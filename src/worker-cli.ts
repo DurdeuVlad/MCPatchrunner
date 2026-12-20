@@ -13,6 +13,7 @@ import { readHeartbeat, writeHeartbeat } from './worker-heartbeat.js';
 import { createGateway, type GatewayOptions } from './live/discord-gateway.js';
 import { adminUserIdsFromEnv, createInteractionBridge } from './live/discord-interactions.js';
 import { interactionDepsFromLive } from './live/interaction-deps.js';
+import { createWorkerAi } from './worker-ai.js';
 
 type Env = Record<string, string | undefined>;
 const usage = 'Usage: worker serve|once|health  (env: DASHBOARD_DB, DISCORD_BOT_TOKEN and an allowed Discord channel are required; POLL_INTERVAL_SECONDS defaults to 300)';
@@ -71,7 +72,7 @@ export function createRuntime(env: Env): Runtime {
   const live = createLiveProviders(dbPath, env), interval = intervalSeconds(env);
   try {
     const sink = discordSinkFromEnv(env, { outboxId: loadOrCreateSinkId(dbPath), baseUrl: env.DISCORD_API_BASE });
-    const deps: CycleDeps = { providers: live.providers, sink, owner: `${hostname()}-${process.pid}-${randomUUID()}`, leaseSeconds: Math.max(120, interval * 2) };
+    const deps: CycleDeps = { providers: live.providers, sink, owner: `${hostname()}-${process.pid}-${randomUUID()}`, leaseSeconds: Math.max(120, interval * 2), ai: createWorkerAi(env) };
     return { dbPath, deps, interval, alertChannel: env.DISCORD_ALERT_CHANNEL_ID, close: live.close };
   } catch (error) { live.close(); throw error; }
 }
