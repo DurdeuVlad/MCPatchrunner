@@ -10,6 +10,9 @@ import { listSources } from './sources.js';
 import { runCycle, runLoop, type CycleDeps, type CycleResult, type Providers } from './worker.js';
 import { redact, type Notification } from './health.js';
 import { readHeartbeat, writeHeartbeat } from './worker-heartbeat.js';
+import { createGateway, type GatewayOptions } from './live/discord-gateway.js';
+import { adminUserIdsFromEnv, createInteractionBridge } from './live/discord-interactions.js';
+import { interactionDepsFromLive } from './live/interaction-deps.js';
 
 type Env = Record<string, string | undefined>;
 const usage = 'Usage: worker serve|once|health  (env: DASHBOARD_DB, DISCORD_BOT_TOKEN and an allowed Discord channel are required; POLL_INTERVAL_SECONDS defaults to 300)';
@@ -109,9 +112,33 @@ function interruptibleSleep(): { sleep(seconds: number): Promise<void>; wake(): 
     wake() { for (const finish of [...wakeups]) finish(); }
   };
 }
+
+type GatewayFactory = (options: GatewayOptions) => ReturnType<typeof createGateway>;
+function gatewayConfigured(env: Env): boolean {
+  return Boolean(env.DISCORD_APPLICATION_ID && env.DISCORD_GUILD_ID && env.DISCORD_ADMIN_USER_ID);
+}
+function createWorkerGateway(env: Env, runtime: Runtime, log: (line: string) => void, factory: GatewayFactory): { gateway: ReturnType<typeof createGateway>; register(): Promise<void> } {
+  const deps = interactionDepsFromLive(runtime.deps.providers, runtime.deps.sink, env.DISCORD_TEST_CHANNEL_ID);
+  const bridge = createInteractionBridge({
+    token: env.DISCORD_BOT_TOKEN as string,
+    applicationId: env.DISCORD_APPLICATION_ID as string,
+    guildId: env.DISCORD_GUILD_ID as string,
+    adminUserIds: adminUserIdsFromEnv(env),
+    dbPath: runtime.dbPath,
+    deps,
+    baseUrl: env.DISCORD_API_BASE,
+    log
+  });
+  return {
+    register: () => bridge.registerCommands(),
+    gateway: factory({ token: env.DISCORD_BOT_TOKEN as string, baseUrl: env.DISCORD_API_BASE, onDispatch: (event, data) => bridge.onDispatch(event, data), log })
+  };
+}
+
 /** Serve until SIGTERM/SIGINT. The signal stops scheduling and wakes interval/backoff sleeps; an in-flight cycle is awaited, bounded to 30 seconds. */
-export async function serveWorker(env: Env, log: (line: string) => void = line => console.log(line)): Promise<void> {
+export async function serveWorker(env: Env, log: (line: string) => void = line => console.log(line), options: { gatewayFactory?: GatewayFactory } = {}): Promise<void> {
   const runtime = createRuntime(env), timing = interruptibleSleep();
+  let gateway: ReturnType<typeof createGateway> | undefined, gatewayStop: Promise<void> | undefined;
   let stopping = false, forceTimer: NodeJS.Timeout | undefined, forced: (() => void) | undefined;
   const forcedShutdown = new Promise<boolean>(resolve => {
     forced = () => {
@@ -125,11 +152,22 @@ export async function serveWorker(env: Env, log: (line: string) => void = line =
       log('Worker shutdown requested; finishing the current cycle');
       forced?.();
       timing.wake();
+      if (gateway) {
+        gatewayStop ??= gateway.stop();
+        void gatewayStop.catch(error => console.error(`Gateway shutdown failed: ${redact(error instanceof Error ? error.message : 'unknown error')}`));
+      }
     }
   };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
   try {
+    if (gatewayConfigured(env)) {
+      const interactionGateway = createWorkerGateway(env, runtime, log, options.gatewayFactory ?? createGateway);
+      await interactionGateway.register();
+      gateway = interactionGateway.gateway;
+      await gateway.start();
+      log('Discord interaction gateway started');
+    }
     const finished = runLoop(runtime.dbPath, runtime.deps, {
       intervalSeconds: runtime.interval,
       sleep: timing.sleep,
@@ -146,6 +184,10 @@ export async function serveWorker(env: Env, log: (line: string) => void = line =
     if (forceTimer) clearTimeout(forceTimer);
     process.off('SIGTERM', stop);
     process.off('SIGINT', stop);
+    if (gateway) {
+      try { await (gatewayStop ?? gateway.stop()); }
+      catch (error) { console.error(`Gateway shutdown failed: ${redact(error instanceof Error ? error.message : 'unknown error')}`); }
+    }
     runtime.close();
   }
 }

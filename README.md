@@ -69,6 +69,10 @@ It refuses to run when the token or test channel is missing. Discord credentials
 
 `src/live/discord-gateway.ts` implements the Discord Gateway connection lifecycle: authenticated gateway lookup, IDENTIFY with intents 0, heartbeats and ACK-miss recovery, session resume, invalid-session handling, bounded jittered reconnect backoff, fatal close-code handling, sequence tracking, redacted logs, and clean shutdown. It only transports dispatches through `onDispatch`; slash-command interaction handling and REST replies are the separate L5b slice. No Discord credentials are available here, so the transport is verified only against a fake WebSocket and stubbed REST lookup; live gateway behavior remains unverified.
 
+## Live Discord gateway interactions
+
+`npm run live:gateway` registers the guild-scoped `/patchrunner` command and runs the gateway interaction bridge using `DISCORD_BOT_TOKEN`, `DISCORD_APPLICATION_ID`, `DISCORD_GUILD_ID`, `DISCORD_ADMIN_USER_ID` (comma-separated when needed), `DISCORD_TEST_CHANNEL_ID` and `DASHBOARD_DB`, plus the provider keys used by live source reads. The bridge defers interactions ephemerally, routes them through the same admin-only command service, and edits the original response with mentions disabled. `worker serve` starts the same bridge only when the application, guild and admin-user variables are all set; otherwise the worker behavior is unchanged. Evidence is limited to local REST stubs and command tests because Discord credentials are unavailable. **Manual owner step still required:** run this with real credentials and invoke `/patchrunner status` once in the test server; until that is recorded, live slash-command behavior is unverified.
+
 ## Mock announcement delivery
 
 After creating the example baseline above, discover newer fixture releases and write simulated Discord messages to a local SQLite outbox:
