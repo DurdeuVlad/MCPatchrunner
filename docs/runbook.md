@@ -4,16 +4,16 @@ Read this with [deployment.md](deployment.md). It is written for another maintai
 
 ## What works today (all verified offline with mock providers and sinks)
 
-Source configuration for GitHub repositories and CurseForge projects with baselining, pause and skip-or-catch-up resume; announcement queueing, delivery, durable edits and paired-announcement consolidation against a mock sink; a polling worker cycle with a single-worker lease, retry/backoff and grouped alerts; admin CLI, an admin-only Discord command router, a passworded dashboard (API and React UI) with announcement inspection and safe retry; AI evidence collection, Luna report caching and Terra copy validation behind injected providers; AI settings; container image, health check, backup and restore.
+Source configuration for GitHub repositories and CurseForge projects with baselining, pause and skip-or-catch-up resume; announcement queueing, delivery, durable edits and paired-announcement consolidation against a mock sink; a polling worker cycle with a single-worker lease, retry/backoff and grouped alerts; admin CLI, an admin-only Discord command router, a passworded dashboard (API and React UI) with announcement inspection and safe retry; AI evidence collection, Luna report caching and Terra copy validation behind injected providers; AI settings; container image, health check, backup and restore. The live worker entrypoint now composes the GitHub/CurseForge readers and Discord REST sink, writes a heartbeat, posts operational alerts and shuts down cleanly; that integration is verified against local stub servers, not against Discord end to end.
 
 ## What does not exist yet (do not assume it works)
 
-- No real GitHub or CurseForge HTTP client, and no real Discord gateway/REST client. The container serves the dashboard only; **it does not poll or post anything**.
-- No live provider has been called. The CurseForge Core API shape, key behavior and public-visibility lifecycle are unverified (issues #3, #6); real model access and output quality are unverified (#17); an end-to-end proof on a test server is missing (#22).
+- Real GitHub/CurseForge reader implementations and a Discord REST sink exist, and the worker can compose them. Read-only GitHub/CurseForge smoke scans were previously run, but **no live end-to-end worker poll/post run or Discord gateway session has been recorded** because Discord credentials are unavailable.
+- Real CurseForge visibility lifecycle behavior, real model access/output quality and an end-to-end proof on a test server remain unverified (issues #6, #17, #22).
 - The worker is not wired to AI writing, and no AI cost budget exists beyond an `overBudget` flag on the writer.
 - Edits of real Discord messages, inaccessible-channel behavior and rate limits are untested against Discord.
 
-## Setup checklist for when live integrations are added
+## Setup checklist for live operation
 
 1. **Discord bot**: create an application and bot in a test server first. Expected minimal channel permissions are View Channel and Send Messages in the destination channel (the bot edits only its own messages); keep mentions disabled (the code sends `allowed_mentions: {parse: []}`). Register the administrator-only `/patchrunner` command from `commandDefinition`. Treat these permissions as an expectation to confirm, not a tested fact.
 2. **CurseForge**: a Core API key is required, generated in the [CurseForge for Studios console](https://console.curseforge.com/#/api-keys) (see [research](research/curseforge.md) for what is unconfirmed about eligibility); an author upload token is not a Core key. Supply it only as a deployment secret.
@@ -33,7 +33,7 @@ Follow [deployment.md](deployment.md): build the image, create the admin with `s
 
 ## Diagnostics
 
-`GET /healthz` (database reachable and consistent), dashboard overview (sources, alerts, recent announcements), `admin status` / `ai-show`, and `/patchrunner diagnostics`. Alerts are redacted and grouped; ambiguous sends are never retried automatically and need operator review in Discord first.
+`GET /healthz` (database reachable and consistent, plus worker-heartbeat freshness once a heartbeat exists), `node dist/worker-cli.js health` inside the worker container, dashboard overview (sources, alerts, recent announcements), `admin status` / `ai-show`, and `/patchrunner diagnostics`. Alerts are redacted and grouped; ambiguous sends are never retried automatically and need operator review in Discord first.
 
 ## Known limits
 

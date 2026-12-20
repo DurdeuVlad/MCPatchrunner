@@ -8,6 +8,7 @@ services:
       - patchrunner-data:/data
     environment:
       DASHBOARD_SECURE_COOKIES: "0"
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-300}
     read_only: true
     tmpfs:
       - /tmp
@@ -15,5 +16,31 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+  worker:
+    build: .
+    restart: unless-stopped
+    command: node dist/worker-cli.js serve
+    volumes:
+      - patchrunner-data:/data
+    env_file:
+      - path: .env
+        required: false
+        format: raw
+    environment:
+      DASHBOARD_DB: /data/state.db
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-300}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "dist/worker-cli.js", "health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      retries: 3
 volumes:
   patchrunner-data:

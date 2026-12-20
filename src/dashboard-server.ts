@@ -6,12 +6,13 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { isIP } from 'node:net';
 import { BaselineError } from './baseline.js';
 import { healthCheck } from './health.js';
+import { heartbeatStale } from './worker-heartbeat.js';
 import { csrfValid, login, logout, session } from './dashboard-auth.js';
 import { addSource, editSource, listSources, pauseSource, resumeSource, retryAnnouncement, type SourceRef } from './sources.js';
 import { describeSettings, setAiSettings, setProjectOverride, type Env } from './ai-settings.js';
 import { announcements, overview } from './overview.js';
 
-export type ServerOptions = { host?: string; port?: number; secureCookies?: boolean; acceptRemote?: boolean; now?: () => number; log?: (line: string) => void; readFixture?: (ref: SourceRef) => unknown; readSource?: (ref: SourceRef) => Promise<unknown>; staticDir?: string; env?: Env };
+export type ServerOptions = { host?: string; port?: number; secureCookies?: boolean; acceptRemote?: boolean; now?: () => number; log?: (line: string) => void; readFixture?: (ref: SourceRef) => unknown; readSource?: (ref: SourceRef) => Promise<unknown>; staticDir?: string; env?: Env; workerIntervalSeconds?: number };
 const COOKIE = 'mcpr_session', MAX_BODY = 8192;
 const ASSETS: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/index.html': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/app.css': ['app.css', 'text/css; charset=utf-8'] };
 
@@ -69,7 +70,7 @@ export function createDashboard(dbPath: string, options: ServerOptions = {}): Se
           log('login ok');
           return send(res, 200, { csrfToken: result.csrf }, { 'set-cookie': `${COOKIE}=${result.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(result.expiresAt - now())}${secure}` });
         }
-        if (url.pathname === '/healthz' && (method === 'GET' || method === 'HEAD')) { const h = healthCheck(dbPath); return send(res, h.ok ? 200 : 503, { ok: h.ok }); }
+        if (url.pathname === '/healthz' && (method === 'GET' || method === 'HEAD')) { const h = healthCheck(dbPath), ok = h.ok && !heartbeatStale(dbPath, now(), options.workerIntervalSeconds ?? 300); return send(res, ok ? 200 : 503, { ok }); }
         const asset = ASSETS[url.pathname];
         if (asset && options.staticDir && (method === 'GET' || method === 'HEAD')) {
           let file: Buffer;
