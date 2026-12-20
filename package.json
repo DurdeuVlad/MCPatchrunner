@@ -23,7 +23,8 @@
     "build:web": "node scripts/build-web.mjs",
     "serve:web": "esbuild --serve=127.0.0.1:8000 --servedir=web-dist",
     "worker": "node --env-file-if-exists=.env dist/worker-cli.js",
-    "live:gateway": "node --env-file-if-exists=.env dist/live/discord-gateway-cli.js"
+    "live:gateway": "node --env-file-if-exists=.env dist/live/discord-gateway-cli.js",
+    "live:proof": "node --env-file-if-exists=.env scripts/live-proof.mjs"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
