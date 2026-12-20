@@ -93,7 +93,7 @@ export async function runWorkerOnce(env: Env, log: (line: string) => void = () =
   const runtime = createRuntime(env);
   try {
     try {
-      const result = await runCycle(runtime.dbPath, runtime.deps);
+      const result = await runCycle(runtime.dbPath, { ...runtime.deps, log });
       await afterCycle(runtime, result, log);
       return result;
     } catch (error) { writeHeartbeat(runtime.dbPath, error); throw error; }
@@ -168,7 +168,7 @@ export async function serveWorker(env: Env, log: (line: string) => void = line =
       await gateway.start();
       log('Discord interaction gateway started');
     }
-    const finished = runLoop(runtime.dbPath, runtime.deps, {
+    const finished = runLoop(runtime.dbPath, { ...runtime.deps, log }, {
       intervalSeconds: runtime.interval,
       sleep: timing.sleep,
       shouldStop: () => stopping,

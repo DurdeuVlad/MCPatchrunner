@@ -43,6 +43,51 @@ export function pair(path: string, repository: string, projectId: string): void 
   }); } finally { db.close(); }
 }
 
+/** Conservatively turn already captured unique file-link evidence into associations for one paired project.
+ *  This never fetches anything and never throws into the delivery path: absence, ambiguity, a non-matching
+ *  repository, or validation failure simply leaves the announcement to be posted separately. */
+export function autoAssociate(path: string, projectId: string,
+  readGithub: (repository: string) => unknown, readCurseForge: () => unknown,
+  report?: (line: string) => void): void {
+  let project = projectId;
+  const emit = (message: string) => {
+    try { report?.(`Automatic release association skipped for CurseForge project ${project}: ${message}`); } catch { /* reporting must not affect delivery */ }
+  };
+  try {
+    project = positiveId(projectId).toString();
+    let repository: string | undefined;
+    const candidates: string[] = [];
+    const db = new DatabaseSync(path);
+    try {
+      schema(db);
+      const pairing = db.prepare('SELECT repository FROM source_pairs WHERE project_id=?').get(project);
+      if (!pairing) return;
+      repository = String(pairing.repository);
+      sources(db, repository, project);
+      const query = db.prepare(`SELECT DISTINCT m.member_file_id AS file_id
+        FROM cf_file_evidence e JOIN cf_announcement_members m ON m.project_id=e.project_id AND m.file_id=e.file_id
+        LEFT JOIN release_associations a ON a.project_id=m.project_id AND a.file_id=m.member_file_id
+        WHERE e.project_id=? AND e.status='unique' AND a.file_id IS NULL ORDER BY m.member_file_id`);
+      query.setReadBigInts(true);
+      for (const row of query.all(project)) candidates.push(String(row.file_id));
+    } finally { db.close(); }
+    if (!candidates.length) return;
+    let github: unknown;
+    try { github = readGithub(repository); }
+    catch (error) { emit(error instanceof Error ? error.message : 'paired GitHub data is unavailable'); return; }
+    for (const file of candidates) {
+      try { associate(path, repository, project, file, () => github, readCurseForge, { kind: 'captured' }); }
+      catch (error) {
+        const message = error instanceof Error ? error.message : 'unknown association error';
+        if (/Captured file evidence is missing or (?:not unique|ambiguous)/.test(message)) continue;
+        emit(message);
+      }
+    }
+  } catch (error) {
+    emit(error instanceof Error ? error.message : 'unknown association error');
+  }
+}
+
 function releaseUrl(repo: string, item: Record<string, unknown>): string {
   if (typeof item.tag_name !== 'string' || !item.tag_name || typeof item.html_url !== 'string') throw new BaselineError('Release lacks a valid source URL');
   let url: URL, tag: string;
