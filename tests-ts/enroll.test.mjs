@@ -84,7 +84,7 @@ test('the committed enrollment list only records unknowns and enrolls nothing', 
   assert.equal(results.length, 12);
   assert.ok(results.every(r => r.status === 'opted-out' && r.reasons.length > 0));
   assert.deepEqual(reads, []); assert.deepEqual(listSources(db), []);
-  assert.deepEqual(list.entries.filter(e => e.curseforge).map(e => e.curseforge.projectId), ['1687734', '1689020', '1699446', '1693295']);
+  assert.deepEqual(list.entries.filter(e => e.curseforge).map(e => e.curseforge.projectId), ['1687734', '1689020', '1699446', '1787774', '1693295']);
 });
 
 test('the CLI import command enrolls from a fixtures directory, supports dry runs and refuses unsafe identifiers', () => {

@@ -72,7 +72,7 @@
       "enroll": false,
       "fork": false,
       "unknown": [
-        "CurseForge project ID not verified: the repository README confirms publication to CurseForge but names no project; the public page could not be fetched from this environment (HTTP 403)",
+        "CurseForge project 1693950 author-matches dwurdy but has no source link; repository linkage is author match only, not link-verified",
         "Owner has not confirmed enrollment"
       ],
       "github": {
@@ -92,7 +92,6 @@
       "enroll": false,
       "fork": false,
       "unknown": [
-        "CurseForge link not verified",
         "Owner has not confirmed enrollment"
       ],
       "github": {
@@ -103,8 +102,12 @@
         "license": "LGPL-3.0",
         "evidence": [
           "https://github.com/DurdeuVlad/dawnmine/blob/main/LICENSE",
-          "https://api.github.com/repos/DurdeuVlad/dawnmine"
+          "https://api.github.com/repos/DurdeuVlad/dawnmine",
+          "https://api.curseforge.com/v1/mods/1787774"
         ]
+      },
+      "curseforge": {
+        "projectId": "1787774"
       }
     },
     {
@@ -147,7 +150,8 @@
         "license": "LGPL-3.0",
         "evidence": [
           "https://api.github.com/repos/DurdeuVlad/dwurdy-sharks/license",
-          "https://github.com/DurdeuVlad/dwurdy-sharks/blob/master/README.md"
+          "https://github.com/DurdeuVlad/dwurdy-sharks/blob/master/README.md",
+          "https://api.curseforge.com/v1/mods/1693295"
         ]
       }
     },
@@ -156,7 +160,7 @@
       "enroll": false,
       "fork": false,
       "unknown": [
-        "CurseForge link not verified",
+        "CurseForge project 1716524 author-matches dwurdy but has no source link; repository linkage is author match only, not link-verified",
         "Owner has not confirmed enrollment"
       ],
       "github": {
