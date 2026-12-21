@@ -106,3 +106,62 @@ test('missing secrets are a usage error, not a crash', async () => {
   assert.equal(result.code, 2);
   assert.match(result.out, /DISCORD_WEBHOOK_URL/);
 });
+
+test('each mod posts in its own channel, mods without a webhook fall back to the default, and one daily digest pings only the role', async () => {
+  const files = { 42: [cfFile(10)], 43: [{ ...cfFile(20), modId: 43 }] };
+  const curseforge = await stub((request, response) => {
+    const match = /^\/v1\/mods\/(4[23])(\/files\?index=0&pageSize=50)?$/.exec(request.url);
+    if (!match) return /\/changelog$/.test(request.url) ? send(response, 200, { data: '<p>Notes</p>' }) : send(response, 404, {});
+    const list = files[match[1]];
+    if (!match[2]) return send(response, 200, { data: { id: Number(match[1]), gameId: 432, links: { websiteUrl: 'https://www.curseforge.com/minecraft/mc-mods/mod' } } });
+    send(response, 200, { data: list, pagination: { index: 0, pageSize: 50, resultCount: list.length, totalCount: list.length } });
+  });
+  const guild = '900000000000000000', news = '200000000000000001', modChannel = '200000000000000002', otherChannel = '200000000000000003';
+  const newsHook = '111111111111111112', modHook = '111111111111111113', role = '700000000000000007';
+  let next = 0;
+  const discord = await stub((request, response) => {
+    const id = /\/webhooks\/(\d+)\//.exec(request.url)?.[1];
+    if (request.method === 'GET') return send(response, 200, { id, channel_id: id === newsHook ? news : modChannel, guild_id: guild });
+    send(response, 200, { id: String(400000000000000000n + BigInt(next++)) });
+  });
+  const dir = mkdtempSync(join(tmpdir(), 'mcp-actions-')); dirs.push(dir);
+  const config = join(dir, 'sources.json');
+  writeFileSync(config, JSON.stringify({
+    digest: { channel: news, mentionRole: role, hourUtc: 0 },
+    sources: [{ projectId: '42', name: 'Ores', channel: modChannel, types: ['release'] }, { projectId: '43', name: 'Boats', channel: otherChannel, types: ['release'] }]
+  }));
+  const env = {
+    DASHBOARD_DB: join(dir, 'state.db'), DISCORD_WEBHOOK_URL: `https://discord.com/api/webhooks/${newsHook}/${secret}`,
+    DISCORD_WEBHOOK_URLS: `https://discord.com/api/webhooks/${modHook}/${secret}`, CURSEFORGE_API_KEY: 'k',
+    POLL_INTERVAL_SECONDS: '300', CURSEFORGE_API_BASE: curseforge.baseUrl, DISCORD_API_BASE: discord.baseUrl
+  };
+  const first = await run(env, config);
+  assert.equal(first.code, 0, first.out);
+  assert.match(first.out, /Boats: no webhook for its channel yet; posting in the default channel/);
+  assert.equal(discord.requests.filter(request => request.method === 'POST').length, 0);
+
+  files[42].unshift(cfFile(11)); files[43].unshift({ ...cfFile(21), modId: 43 });
+  const second = await run(env, config);
+  assert.equal(second.code, 0, second.out);
+  const posts = discord.requests.filter(request => request.method === 'POST');
+  assert.equal(posts.length, 3, second.out);
+  const [ores, boats] = [posts.find(post => JSON.parse(post.body).content.startsWith('Ores')), posts.find(post => JSON.parse(post.body).content.startsWith('Boats'))];
+  assert.ok(ores.url.startsWith(`/webhooks/${modHook}/`));
+  assert.ok(boats.url.startsWith(`/webhooks/${newsHook}/`));
+  const digest = posts.at(-1), body = JSON.parse(digest.body);
+  assert.equal(digest.url, `/webhooks/${newsHook}/${secret}?wait=true`);
+  assert.deepEqual(body.allowed_mentions, { parse: [], roles: [role] });
+  assert.ok(body.content.startsWith(`<@&${role}>\n**Mod updates, `), body.content);
+  assert.match(body.content, /One mod got an update/);
+  assert.match(body.content, new RegExp(`- \\*\\*Ores\\*\\*: Mod 11 https://discord.com/channels/${guild}/${modChannel}/\\d+`));
+  assert.doesNotMatch(body.content, /Boats|@everyone|@here/);
+  assert.match(second.out, /Posted the daily digest \(1 post\(s\)\)/);
+
+  files[42].unshift(cfFile(12));
+  const third = await run(env, config);
+  assert.equal(third.code, 0, third.out);
+  const later = discord.requests.filter(request => request.method === 'POST');
+  assert.equal(later.length, 4, 'the new release posts, but a second digest waits for tomorrow');
+  assert.ok(later.at(-1).url.startsWith(`/webhooks/${modHook}/`));
+  for (const result of [first, second, third]) assert.equal(result.out.includes(secret), false);
+});

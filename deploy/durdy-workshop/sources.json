@@ -1,14 +1,15 @@
 {
+  "digest": {"channel": "1568291477140938842", "mentionRole": "1568590327697244271", "hourUtc": 17},
   "sources": [
-    {"projectId": "1687734", "name": "HeapHammer", "types": ["release", "beta", "alpha"], "look": {"color": "#E2563B"}},
-    {"projectId": "1689020", "name": "Gatehouse", "types": ["release", "beta", "alpha"], "look": {"color": "#3BA55C"}},
-    {"projectId": "1693295", "name": "Dwurdy Sharks", "types": ["release", "beta", "alpha"], "look": {"color": "#2B7BB9"}},
-    {"projectId": "1693950", "name": "Straja", "types": ["release", "beta", "alpha"], "look": {"color": "#1F3A93"}},
-    {"projectId": "1716524", "name": "Lifepath", "types": ["release", "beta", "alpha"], "look": {"color": "#8E44AD"}},
-    {"projectId": "1787774", "name": "Dawnmine", "types": ["release", "beta", "alpha"], "look": {"color": "#F39C12"}},
-    {"projectId": "1798125", "name": "Create: Contour", "types": ["release", "beta", "alpha"], "look": {"color": "#C27C0E"}},
-    {"projectId": "1800797", "name": "Dungeon World", "types": ["release", "beta", "alpha"], "look": {"color": "#6B4F3A"}},
-    {"projectId": "1807428", "name": "StoryNPCs", "types": ["release", "beta", "alpha"], "look": {"color": "#16A085"}},
-    {"projectId": "1699446", "name": "ItemGraph", "types": ["release", "beta", "alpha"], "look": {"color": "#7F8C8D"}}
+    {"projectId": "1687734", "name": "HeapHammer", "channel": "1568345537168543787", "types": ["release", "beta", "alpha"], "look": {"color": "#E2563B"}},
+    {"projectId": "1689020", "name": "Gatehouse", "channel": "1568291941916090389", "types": ["release", "beta", "alpha"], "look": {"color": "#3BA55C"}},
+    {"projectId": "1693295", "name": "Dwurdy Sharks", "channel": "1568345644106784788", "types": ["release", "beta", "alpha"], "look": {"color": "#2B7BB9"}},
+    {"projectId": "1693950", "name": "Straja", "channel": "1568600024911314964", "types": ["release", "beta", "alpha"], "look": {"color": "#1F3A93"}},
+    {"projectId": "1716524", "name": "Lifepath", "channel": "1568345589505331210", "types": ["release", "beta", "alpha"], "look": {"color": "#8E44AD"}},
+    {"projectId": "1787774", "name": "Dawnmine", "channel": "1568291971901034506", "types": ["release", "beta", "alpha"], "look": {"color": "#F39C12"}},
+    {"projectId": "1798125", "name": "Create: Contour", "channel": "1568599697025671190", "types": ["release", "beta", "alpha"], "look": {"color": "#C27C0E"}},
+    {"projectId": "1800797", "name": "Dungeon World", "channel": "1571507266186776726", "types": ["release", "beta", "alpha"], "look": {"color": "#6B4F3A"}},
+    {"projectId": "1807428", "name": "StoryNPCs", "channel": "1568345826218999819", "types": ["release", "beta", "alpha"], "look": {"color": "#16A085"}},
+    {"projectId": "1699446", "name": "ItemGraph", "channel": "1568291947741839511", "types": ["release", "beta", "alpha"], "look": {"color": "#7F8C8D"}}
   ]
 }
