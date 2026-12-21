@@ -1,10 +1,13 @@
 # Durdy Workshop deployment of MCPatchrunner on GitHub Actions: no server, no bot application.
 # Every 15 minutes it checks the CurseForge projects in deploy/durdy-workshop/sources.json and posts
-# each new public file to Discord through a channel webhook.
+# each new public file in that mod's own Discord channel through a channel webhook. Once a day, after
+# digest.hourUtc, it posts one short digest in the announcement channel that pings only digest.mentionRole.
 #
 # Secrets (Settings > Secrets and variables > Actions):
-#   DISCORD_WEBHOOK_URL  webhook of the announcement channel (Server Settings > Integrations > Webhooks)
-#   CURSEFORGE_API_KEY   CurseForge Core API key (console.curseforge.com), not the upload token
+#   DISCORD_WEBHOOK_URL   webhook of the announcement channel (Server Settings > Integrations > Webhooks).
+#                         Mods without a webhook of their own post here in full.
+#   DISCORD_WEBHOOK_URLS  optional: the mod channels' webhook URLs, separated by spaces or new lines, any order
+#   CURSEFORGE_API_KEY    CurseForge Core API key (console.curseforge.com), not the upload token
 #
 # State (seen files, posted message IDs) lives in the Actions cache. If the cache is ever lost the next
 # run re-baselines: nothing old is posted, but files released during the gap are skipped.
@@ -31,15 +34,16 @@ jobs:
     env:
       DASHBOARD_DB: ${{ github.workspace }}/state/state.db
       DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+      DISCORD_WEBHOOK_URLS: ${{ secrets.DISCORD_WEBHOOK_URLS }}
       CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
       DISCORD_MESSAGE_FORMAT: embed
       POLL_INTERVAL_SECONDS: '300'
     steps:
-      - name: Skip until both secrets exist
+      - name: Skip until the secrets exist
         id: ready
         run: |
-          if [ -z "$DISCORD_WEBHOOK_URL" ] || [ -z "$CURSEFORGE_API_KEY" ]; then
-            echo "::notice::DISCORD_WEBHOOK_URL or CURSEFORGE_API_KEY is not set; nothing to do."
+          if { [ -z "$DISCORD_WEBHOOK_URL" ] && [ -z "$DISCORD_WEBHOOK_URLS" ]; } || [ -z "$CURSEFORGE_API_KEY" ]; then
+            echo "::notice::A Discord webhook secret or CURSEFORGE_API_KEY is not set; nothing to do."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"

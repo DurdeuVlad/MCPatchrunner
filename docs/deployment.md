@@ -31,6 +31,7 @@ docker compose up -d      # starts dashboard and worker; set the worker variable
 | `DISCORD_ALLOW_ANY_CHANNEL` | unset | `1` disables the channel allow-list; unsafe outside a private test deployment |
 | `DISCORD_APPLICATION_ID` / `DISCORD_GUILD_ID` / `DISCORD_ADMIN_USER_ID` | none | Optional gateway slash-command registration and interaction bridge; the worker enables it only when all three are set. Admin IDs may be comma-separated |
 | `DISCORD_WEBHOOK_URL` | none | Channel webhook used instead of `DISCORD_BOT_TOKEN` (set one, not both). Posts and edits go through the webhook with link buttons; the worker refuses any channel other than the webhook's own. Alerts without `DISCORD_ALERT_CHANNEL_ID` go to the log. The URL is a credential: secret store only |
+| `DISCORD_WEBHOOK_URLS` | none | More channel webhooks, separated by spaces or new lines, any order. Each message goes to the webhook that serves its source's channel, so every mod can post in its own channel; a channel with no webhook fails that post. Combined with `DISCORD_WEBHOOK_URL`. Secret store only |
 | `DISCORD_MESSAGE_FORMAT` | `text` | `embed` lays each stored announcement out as a Discord embed: title, notes, Minecraft/loader/release-type fields, link buttons for GitHub and CurseForge, plus the per-source color, banner and logo set with `admin look`. Alerts stay plain text. `text` posts the stored text unchanged |
 | `GITHUB_TOKEN` | unset | Optional read-only GitHub token; public repositories also work within unauthenticated rate limits |
 | `CURSEFORGE_API_KEY` | none | Required when a CurseForge source is configured |
@@ -75,7 +76,13 @@ On Docker 29.3.1 with a throwaway volume: image build; `healthy` status; `/healt
 
 ## GitHub Actions deployment (no server)
 
-`.github/workflows/announce.yml` runs one worker pass every 15 minutes on GitHub-hosted runners for the Durdy Workshop instance, reading the CurseForge projects in `deploy/durdy-workshop/sources.json` and posting through a Discord channel webhook. It needs two repository secrets, `DISCORD_WEBHOOK_URL` and `CURSEFORGE_API_KEY`; until both exist every run is a no-op notice.
+`.github/workflows/announce.yml` runs one worker pass every 15 minutes on GitHub-hosted runners for the Durdy Workshop instance, reading the CurseForge projects in `deploy/durdy-workshop/sources.json` and posting through a Discord channel webhook. It needs `CURSEFORGE_API_KEY` and at least one webhook secret; until then every run is a no-op notice.
+
+- `DISCORD_WEBHOOK_URL`: the webhook of the announcement channel. Mods whose own channel has no webhook post here in full.
+- `DISCORD_WEBHOOK_URLS` (optional): the mod channels' webhooks, one per line. Each source in `sources.json` names its `channel`; its posts go to the webhook serving that channel. Add a webhook later and the next run moves the mod to its channel.
+- `digest` in `sources.json`: once a day after `hourUtc`, one short message in `channel` lists the day's posts from the mod channels, one line per mod with a jump link, and pings only `mentionRole` (a role ID; never `@everyone` or `@here`). Posts that went to the digest channel in full are not listed again.
+
+This follows the pattern of busy mod Discords: full notes where a mod's players already are, one summary in the main channel, and an opt-in role ping instead of `@everyone`.
 
 - A source listed in `sources.json` is added and baselined on the first pass that sees it, so its existing files are never posted. Add a mod by adding a line.
 - State lives in the Actions cache (`announce-state-*`). A lost cache means the next pass re-baselines: no history flood, but files released during the gap are skipped and earlier posts can no longer be edited.
