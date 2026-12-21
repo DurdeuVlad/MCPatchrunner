@@ -8,6 +8,7 @@ import { afterEach, test } from 'node:test';
 import { baseline } from '../dist/baseline.js';
 import { enqueue, deliver } from '../dist/announce.js';
 import { createDiscordSink, discordSinkFromEnv, loadOrCreateSinkId, sendAdminAlert } from '../dist/live/discord-rest.js';
+import { embedPayload } from '../dist/discord-embed.js';
 
 const servers = [], dirs = [];
 afterEach(async () => {
@@ -155,6 +156,58 @@ test('sink identity persists, environment allow-lists are enforced, and admin al
   const sink = discordSinkFromEnv({ DISCORD_BOT_TOKEN: token, DISCORD_TEST_CHANNEL_ID: channel }, { baseUrl: api.baseUrl, outboxId: first });
   assert.equal(sink.outboxId, first);
   assert.deepEqual(await sendAdminAlert(sink, channel, 'Plain alert'), { state: 'sent', messageId });
+});
+
+test('embed format posts and edits the embed layout of the stored text; alerts stay plain; the format is validated', async () => {
+  const content = 'Gatehouse — Version 2 (v2)\nFixed the gate.\nFull release: https://github.com/owner/repo/releases/tag/v2';
+  const look = { color: 0x3ba55c, imageUrl: 'https://raw.githubusercontent.com/o/r/main/banner.png' };
+  const api = await stub((request, response) => send(response, request.method === 'POST' ? 201 : 200, { id: messageId }));
+  const sink = discordSinkFromEnv({ DISCORD_BOT_TOKEN: token, DISCORD_TEST_CHANNEL_ID: channel, DISCORD_MESSAGE_FORMAT: 'embed' }, { baseUrl: api.baseUrl });
+  assert.deepEqual(await sink({ ...message(content), look }), { state: 'sent', messageId });
+  assert.deepEqual(await sink.edit(messageId, { ...message(content), look }), { state: 'sent', messageId });
+  assert.deepEqual(await sendAdminAlert(sink, channel, 'Plain alert'), { state: 'sent', messageId });
+  const [post, edit, alert] = api.requests.map(request => JSON.parse(request.body));
+  assert.deepEqual(post, embedPayload(content, look));
+  assert.deepEqual(edit, post);
+  assert.equal(post.content, '');
+  assert.deepEqual(post.allowed_mentions, { parse: [] });
+  assert.deepEqual(post.embeds[0].image, { url: look.imageUrl });
+  assert.deepEqual(post.components[0].components[0], { type: 2, style: 5, label: 'GitHub release', url: 'https://github.com/owner/repo/releases/tag/v2' });
+  assert.deepEqual(alert, { content: 'Plain alert', allowed_mentions: { parse: [] } });
+  assert.throws(() => discordSinkFromEnv({ DISCORD_BOT_TOKEN: token, DISCORD_TEST_CHANNEL_ID: channel, DISCORD_MESSAGE_FORMAT: 'html' }), /DISCORD_MESSAGE_FORMAT/);
+  assert.throws(() => createDiscordSink({ token, allowedChannels: [channel], format: 'html' }), /format/);
+  const plain = await stub((request, response, count, body) => { assert.deepEqual(JSON.parse(body), { content, allowed_mentions: { parse: [] } }); send(response, 201, { id: messageId }); });
+  assert.equal((await sinkFor(plain.baseUrl)({ ...message(content), look })).state, 'sent');
+});
+
+test('webhook mode posts and edits through the webhook with components, checks its channel and never leaks the URL secret', async () => {
+  const hookId = '111111111111111111', secret = 'webhook-secret-token-never-print-abcdefghijklmnop';
+  const webhookUrl = `https://discord.com/api/webhooks/${hookId}/${secret}`;
+  const api = await stub((request, response) => {
+    assert.equal(request.headers.authorization, undefined);
+    if (request.method === 'GET') return send(response, 200, { id: hookId, channel_id: channel });
+    send(response, 200, { id: messageId });
+  });
+  const sink = discordSinkFromEnv({ DISCORD_WEBHOOK_URL: webhookUrl, DISCORD_MESSAGE_FORMAT: 'embed' }, { baseUrl: api.baseUrl });
+  const content = 'Mod — 1.0\nNotes\nFull file: https://www.curseforge.com/minecraft/mc-mods/mod/files/1';
+  assert.deepEqual(await sink(message(content)), { state: 'sent', messageId });
+  assert.deepEqual(await sink.edit(messageId, message(content)), { state: 'sent', messageId });
+  const wrong = await sink(message(content, otherChannel));
+  assert.deepEqual(wrong, { state: 'failed', reason: 'Discord channel is not the webhook channel' });
+  assert.deepEqual(api.requests.map(request => `${request.method} ${request.url}`), [
+    `GET /webhooks/${hookId}/${secret}`,
+    `POST /webhooks/${hookId}/${secret}?wait=true&with_components=true`,
+    `PATCH /webhooks/${hookId}/${secret}/messages/${messageId}?with_components=true`
+  ]);
+  assert.deepEqual(JSON.parse(api.requests[1].body), embedPayload(content));
+  assert.throws(() => discordSinkFromEnv({ DISCORD_WEBHOOK_URL: 'https://evil.example/api/webhooks/1/2' }), /DISCORD_WEBHOOK_URL/);
+  assert.throws(() => discordSinkFromEnv({ DISCORD_WEBHOOK_URL: webhookUrl, DISCORD_BOT_TOKEN: token }), /not both/);
+  const gone = await stub((request, response) => send(response, 404, { message: `Unknown Webhook ${secret}`, code: 10015 }));
+  const dead = await discordSinkFromEnv({ DISCORD_WEBHOOK_URL: webhookUrl }, { baseUrl: gone.baseUrl })(message());
+  assert.equal(dead.state, 'failed');
+  assert.equal(JSON.stringify(dead).includes(secret), false);
+  const down = await discordSinkFromEnv({ DISCORD_WEBHOOK_URL: webhookUrl }, { baseUrl: 'http://127.0.0.1:1' })(message());
+  assert.equal(down.state, 'queued');
 });
 
 const release = (id, extra = {}) => ({ id: String(id), draft: false, prerelease: false, published_at: `2026-01-0${id}T00:00:00Z`, tag_name: `v${id}`, html_url: `https://github.com/owner/repo/releases/tag/v${id}`, name: `Version ${id}`, body: 'Details', ...extra });

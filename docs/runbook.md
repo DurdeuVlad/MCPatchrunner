@@ -20,7 +20,8 @@ Source configuration for GitHub repositories and CurseForge projects with baseli
 3. **GitHub**: public repositories can be read without a token but are rate limited; a read-only token, if used, is a deployment secret.
 4. **Secrets**: environment variables or mounted secret files only; never in the image, the repository, instructions text or logs. AI roles store only the *name* of the variable that holds a key.
 5. **Optional AI**: default is basic text. Turning AI on sends the selected release evidence and your instructions to the hosted provider (shown in the dashboard/CLI disclosure). Set a positive `AI_BUDGET_USD` and accurate `AI_PRICES_JSON`; without them the worker refuses AI calls. Review cost with the provider because local cost math is stub-verified only.
-6. **Pairing**: a GitHub/CurseForge pair is currently created only by `admin import` when one verified enrollment entry contains both sources. There is no standalone pair/unpair command; do not hand-edit the association tables.
+6. **Embed posts (optional)**: set `DISCORD_MESSAGE_FORMAT=embed` on the worker, then give each source a look, for example `admin look --db /data/state.db --provider curseforge --id 1689020 --color #3BA55C --image https://raw.githubusercontent.com/DurdeuVlad/GatehouseMC/main/docs/media/banner.png`. Discord downloads the image itself, so the URL must be public https. Embeds are verified against a local Discord stub only; confirm one real post in the test channel before switching the production channel.
+7. **Pairing**: a GitHub/CurseForge pair is currently created only by `admin import` when one verified enrollment entry contains both sources. There is no standalone pair/unpair command; do not hand-edit the association tables.
 
 ## Run, restart, back up, restore
 

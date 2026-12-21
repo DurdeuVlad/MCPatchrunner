@@ -1,10 +1,12 @@
 import { DatabaseSync } from 'node:sqlite';
 import { BaselineError, positiveId, record, repositoryName, scanFixture } from './baseline.js';
 import { ensureSettings, settingsSnapshot } from './config.js';
+import type { Look } from './discord-embed.js';
+import { readLook } from './looks.js';
 
 type Job = { release_id: bigint; channel: string; content: string; state: string; retry_at: number };
 export type Outcome = { state: 'sent'; messageId: string } | { state: 'queued'; retryAt: number } | { state: 'failed' | 'ambiguous'; reason: string };
-export type Message = { channel: string; content: string; allowedMentions: { parse: never[] } };
+export type Message = { channel: string; content: string; allowedMentions: { parse: never[] }; look?: Look; /** false keeps operational text (alerts) plain even in embed mode. */ embed?: false };
 export type Sink = ((message: Message) => Outcome | Promise<Outcome>) & { outboxId: string; edit?: (messageId: string, message: Message) => Outcome | Promise<Outcome> };
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const idPattern = /^[1-9][0-9]{0,19}$/;
@@ -199,6 +201,7 @@ export async function deliverShared(db: DatabaseSync, provider: Provider, owner:
   bindingSchema(db);
   mergeSchema(db);
   if (sink.outboxId !== undefined && !uuidPattern.test(sink.outboxId)) throw new BaselineError('Invalid mock outbox identity');
+  const look = readLook(db, provider, owner), presentation = Object.keys(look).length ? { look } : {};
   while (true) {
     const job = transaction(db, () => {
       if (!isEnabled()) return { state: 'paused' };
@@ -218,7 +221,7 @@ export async function deliverShared(db: DatabaseSync, provider: Provider, owner:
     const plan = 'edit' in job ? job.edit as EditPlan | undefined : undefined;
     let outcome: Outcome | null = null;
     if (plan) {
-      try { outcome = await sink.edit!(plan.messageId, { channel: job.channel, content: plan.content, allowedMentions: { parse: [] } }); }
+      try { outcome = await sink.edit!(plan.messageId, { channel: job.channel, content: plan.content, allowedMentions: { parse: [] }, ...presentation }); }
       catch (error) { if (!(error instanceof BaselineError)) outcome = { state: 'ambiguous', reason: 'Sink edit outcome is uncertain' }; }
       if (outcome) {
         if (outcome.state === 'sent' && (outcome.messageId !== plan.messageId || !idPattern.test(outcome.messageId))) outcome = { state: 'ambiguous', reason: 'Invalid mock edit receipt' };
@@ -228,7 +231,7 @@ export async function deliverShared(db: DatabaseSync, provider: Provider, owner:
     }
     const fellBack = plan !== undefined && outcome === null;
     if (!outcome) {
-      try { outcome = await sink({ channel: job.channel, content: job.content, allowedMentions: { parse: [] } }); }
+      try { outcome = await sink({ channel: job.channel, content: job.content, allowedMentions: { parse: [] }, ...presentation }); }
       catch { outcome = { state: 'ambiguous', reason: 'Sink outcome is uncertain' }; }
       if (outcome.state === 'sent' && !idPattern.test(outcome.messageId)) outcome = { state: 'ambiguous', reason: 'Invalid mock receipt' };
       if (outcome.state === 'queued' && (!Number.isFinite(outcome.retryAt) || outcome.retryAt <= now)) outcome = { state: 'failed', reason: 'Invalid retry time' };

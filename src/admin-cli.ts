@@ -5,6 +5,7 @@ import { describeSettings, setAiSettings, setProjectOverride } from './ai-settin
 import type { SourceRef } from './sources.js';
 import { addSource, checkSource, exportSources, getSource, listSources, pauseSource, previewSource, resumeSource, retryFailedSource, sourceStatus, type SourceSpec } from './sources.js';
 import { createLiveProviders, createLiveReaders } from './worker-cli.js';
+import { setLook, showLook } from './looks.js';
 
 const help = `MCPatchrunner admin CLI (offline fixtures by default; --live contacts public provider APIs, secrets are never printed)
 
@@ -28,6 +29,9 @@ Usage: admin COMMAND --db PATH [options]
           Default is basic. --*-env names the environment variable that holds the key; keys are never stored or printed.
           Hosted AI receives selected release evidence and your instructions.
   ai-override --provider P --id ID [--mode M] [--instructions TEXT] | --clear   Per-project override.
+  look    --provider P --id ID [--color #RRGGBB] [--image URL] [--thumbnail URL] | --clear | (no options: show)
+          Embed presentation used when the worker runs with DISCORD_MESSAGE_FORMAT=embed: accent color, banner image, small logo.
+          Image URLs must be https; Discord fetches them, so use a public link (for example raw.githubusercontent.com).
   retry-failed --provider P --id ID
           Requeues definitively failed jobs only. Ambiguous sends are NOT retried; they are reported for manual review.
 P is github (ID is OWNER/REPO) or curseforge (ID is the numeric project ID).
@@ -35,7 +39,7 @@ Exit codes: 0 success, 1 failure, 2 usage error.
 Example: admin add --db state.db --provider github --id owner/repo --name Repo --channel 123 --fixture fixtures/github.json`;
 
 class Usage extends Error {}
-const valued = ['--mode', '--luna-model', '--luna-env', '--terra-model', '--terra-env', '--instructions', '--list', '--fixtures', '--db', '--provider', '--id', '--name', '--channel', '--fixture', '--types', '--loader', '--game-version'];
+const valued = ['--mode', '--luna-model', '--luna-env', '--terra-model', '--terra-env', '--instructions', '--list', '--fixtures', '--db', '--provider', '--id', '--name', '--channel', '--fixture', '--types', '--loader', '--game-version', '--color', '--image', '--thumbnail'];
 const flags = ['--include-prereleases', '--catch-up', '--confirm-burst', '--dry-run', '--clear', '--live'];
 function parse(args: string[]): { values: Record<string, string>; on: Set<string> } {
   const values: Record<string, string> = {}, on = new Set<string>();
@@ -133,6 +137,12 @@ async function run(argv: string[]): Promise<void> {
       only('--clear'); const r = ref(values);
       if (on.has('--clear')) { if (values['--mode'] || values['--instructions'] !== undefined) throw new Usage('--clear cannot be combined with changes'); setProjectOverride(db, r, null); console.log('Override cleared.'); break; }
       setProjectOverride(db, r, { ...(values['--mode'] ? { mode: values['--mode'] } : {}), ...(values['--instructions'] !== undefined ? { instructions: values['--instructions'] } : {}) }); console.log('Override saved.'); break;
+    }
+    case 'look': {
+      only('--clear'); const r = ref(values), provider = r.provider, owner = r.provider === 'github' ? r.source : r.projectId;
+      const input = { ...(values['--color'] ? { color: values['--color'] } : {}), ...(values['--image'] ? { imageUrl: values['--image'] } : {}), ...(values['--thumbnail'] ? { thumbnailUrl: values['--thumbnail'] } : {}) };
+      if (on.has('--clear')) { if (Object.keys(input).length) throw new Usage('--clear cannot be combined with changes'); setLook(db, provider, owner, null); console.log('Look cleared.'); break; }
+      print(Object.keys(input).length ? setLook(db, provider, owner, input) : showLook(db, provider, owner)); break;
     }
     case 'retry-failed': {
       only(); const ambiguous = retryFailedSource(db, ref(values));
