@@ -21,8 +21,11 @@ if (!Array.isArray(config.sources)) throw new Error('sources.json must contain a
 try {
   const channel = await webhookChannel(env.DISCORD_WEBHOOK_URL, { baseUrl: env.DISCORD_API_BASE });
   const known = new Set(listSources(db).filter(source => source.provider === 'curseforge').map(source => source.projectId));
+  let setupFailed = false;
   for (const entry of config.sources) {
     const id = String(entry.projectId);
+    // One bad entry (wrong ID, CurseForge hiccup) must not stop the other mods from being announced.
+    try {
     if (!known.has(id)) {
       const live = createLiveProviders(db, env, { needChangelog: () => false });
       try {
@@ -32,11 +35,14 @@ try {
       } finally { live.close(); }
     }
     const look = entry.look ?? {};
-    if (look.color || look.image || look.thumbnail) setLook(db, 'curseforge', id, { ...(look.color ? { color: look.color } : {}), ...(look.image ? { imageUrl: look.image } : {}), ...(look.thumbnail ? { thumbnailUrl: look.thumbnail } : {}) });
+    if (known.has(id) || listSources(db).some(source => source.provider === 'curseforge' && source.projectId === id)) {
+      if (look.color || look.image || look.thumbnail) setLook(db, 'curseforge', id, { ...(look.color ? { color: look.color } : {}), ...(look.image ? { imageUrl: look.image } : {}), ...(look.thumbnail ? { thumbnailUrl: look.thumbnail } : {}) });
+    }
+    } catch (error) { setupFailed = true; console.error(`Could not set up ${entry.name} (${id}): ${redact(error instanceof Error ? error.message : 'unknown error')}`); }
   }
   const result = await runWorkerOnce(env, line => console.error(line));
   console.log(`Cycle ${result.ran ? 'finished' : `did not run (${result.reason ?? 'unknown'})`}: ${result.outcomes.length} source(s), ${result.failed.length} failure(s).`);
-  if (!result.ran || result.failed.length) process.exitCode = 1;
+  if (setupFailed || !result.ran || result.failed.length) process.exitCode = 1;
 } catch (error) {
   console.error(`Announcement pass failed: ${redact(error instanceof Error ? error.message : 'unknown error')}`);
   process.exitCode = 1;

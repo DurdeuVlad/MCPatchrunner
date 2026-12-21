@@ -83,6 +83,24 @@ test('the Actions pass baselines new sources silently, then posts only new files
   for (const result of [first, second, third]) { assert.equal(result.out.includes(secret), false); assert.equal(result.out.includes('cf-key-never-print'), false); }
 });
 
+test('a bad project ID fails the run but the other mods are still set up and announced', async () => {
+  const curseforge = await stub((request, response) => {
+    if (request.url === '/v1/mods/42') return send(response, 200, { data: { id: 42, gameId: 432, links: { websiteUrl: 'https://www.curseforge.com/minecraft/mc-mods/mod' } } });
+    if (request.url === '/v1/mods/42/files?index=0&pageSize=50') return send(response, 200, { data: [cfFile(10)], pagination: { index: 0, pageSize: 50, resultCount: 1, totalCount: 1 } });
+    send(response, 404, {});
+  });
+  const discord = await stub((request, response) => send(response, 200, request.method === 'GET' ? { id: hookId, channel_id: channel } : { id: '300000000000000000' }));
+  const dir = mkdtempSync(join(tmpdir(), 'mcp-actions-')); dirs.push(dir);
+  const config = join(dir, 'sources.json');
+  writeFileSync(config, JSON.stringify({ sources: [{ projectId: '99', name: 'Missing' }, { projectId: '42', name: 'Mod' }] }));
+  const env = { DASHBOARD_DB: join(dir, 'state.db'), DISCORD_WEBHOOK_URL: `https://discord.com/api/webhooks/${hookId}/${secret}`, CURSEFORGE_API_KEY: 'k', CURSEFORGE_API_BASE: curseforge.baseUrl, DISCORD_API_BASE: discord.baseUrl };
+  const result = await run(env, config);
+  assert.equal(result.code, 1);
+  assert.match(result.out, /Could not set up Missing \(99\)/);
+  assert.match(result.out, /Added Mod \(42\)/);
+  assert.match(result.out, /Cycle finished: 1 source\(s\), 0 failure\(s\)/);
+});
+
 test('missing secrets are a usage error, not a crash', async () => {
   const result = await run({}, 'deploy/durdy-workshop/sources.json');
   assert.equal(result.code, 2);
