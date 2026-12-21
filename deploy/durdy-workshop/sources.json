@@ -1,0 +1,10 @@
+{
+  "sources": [
+    { "projectId": "1687734", "name": "HeapHammer", "types": ["release", "beta", "alpha"], "look": { "color": "#E2563B" } },
+    { "projectId": "1689020", "name": "Gatehouse", "types": ["release", "beta", "alpha"], "look": { "color": "#3BA55C" } },
+    { "projectId": "1693295", "name": "Dwurdy Sharks", "types": ["release", "beta", "alpha"], "look": { "color": "#2B7BB9" } },
+    { "projectId": "1693950", "name": "Straja", "types": ["release", "beta", "alpha"], "look": { "color": "#1F3A93" } },
+    { "projectId": "1716524", "name": "Lifepath", "types": ["release", "beta", "alpha"], "look": { "color": "#8E44AD" } },
+    { "projectId": "1787774", "name": "Dawnmine", "types": ["release", "beta", "alpha"], "look": { "color": "#F39C12" } }
+  ]
+}

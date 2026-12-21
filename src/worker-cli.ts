@@ -16,7 +16,7 @@ import { interactionDepsFromLive } from './live/interaction-deps.js';
 import { createWorkerAi } from './worker-ai.js';
 
 type Env = Record<string, string | undefined>;
-const usage = 'Usage: worker serve|once|health  (env: DASHBOARD_DB, DISCORD_BOT_TOKEN and an allowed Discord channel are required; POLL_INTERVAL_SECONDS defaults to 300)';
+const usage = 'Usage: worker serve|once|health  (env: DASHBOARD_DB plus DISCORD_BOT_TOKEN with an allowed Discord channel, or DISCORD_WEBHOOK_URL, are required; POLL_INTERVAL_SECONDS defaults to 300)';
 export function intervalSeconds(env: Env): number {
   const raw = env.POLL_INTERVAL_SECONDS;
   if (raw === undefined || raw === '') return 300;
@@ -77,7 +77,7 @@ export function createRuntime(env: Env): Runtime {
   } catch (error) { live.close(); throw error; }
 }
 async function postNotifications(runtime: Runtime, notifications: Notification[], log: (line: string) => void): Promise<void> {
-  if (!runtime.alertChannel) return;
+  if (!runtime.alertChannel) { for (const notification of notifications) log(`Worker alert (no alert channel configured): ${redact(notification.content)}`); return; }
   for (const notification of notifications) {
     try {
       const outcome = await sendAdminAlert(runtime.deps.sink, runtime.alertChannel, notification.content);

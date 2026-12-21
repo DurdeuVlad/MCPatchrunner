@@ -1,0 +1,78 @@
+# Durdy Workshop deployment of MCPatchrunner on GitHub Actions: no server, no bot application.
+# Every 15 minutes it checks the CurseForge projects in deploy/durdy-workshop/sources.json and posts
+# each new public file to Discord through a channel webhook.
+#
+# Secrets (Settings > Secrets and variables > Actions):
+#   DISCORD_WEBHOOK_URL  webhook of the announcement channel (Server Settings > Integrations > Webhooks)
+#   CURSEFORGE_API_KEY   CurseForge Core API key (console.curseforge.com), not the upload token
+#
+# State (seen files, posted message IDs) lives in the Actions cache. If the cache is ever lost the next
+# run re-baselines: nothing old is posted, but files released during the gap are skipped.
+name: Announce releases
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: announce-releases
+  cancel-in-progress: false
+
+jobs:
+  announce:
+    if: github.repository == 'DurdeuVlad/MCPatchrunner'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DASHBOARD_DB: ${{ github.workspace }}/state/state.db
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+      DISCORD_MESSAGE_FORMAT: embed
+      POLL_INTERVAL_SECONDS: '300'
+    steps:
+      - name: Skip until both secrets exist
+        id: ready
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ] || [ -z "$CURSEFORGE_API_KEY" ]; then
+            echo "::notice::DISCORD_WEBHOOK_URL or CURSEFORGE_API_KEY is not set; nothing to do."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.ready.outputs.ok == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.ready.outputs.ok == 'true'
+        with:
+          node-version: '24.x'
+          cache: npm
+      - name: Build
+        if: steps.ready.outputs.ok == 'true'
+        run: npm ci && npm run build
+      - name: Restore state
+        if: steps.ready.outputs.ok == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: announce-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: announce-state-
+      - name: Announce new files
+        if: steps.ready.outputs.ok == 'true'
+        run: mkdir -p state && node scripts/actions-announce.mjs deploy/durdy-workshop/sources.json
+      - name: Save state
+        if: always() && steps.ready.outputs.ok == 'true' && hashFiles('state/state.db') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: announce-state-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Keep the schedule enabled
+        # GitHub disables schedules in public repositories after 60 days without activity; re-enabling resets that.
+        if: always() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/announce.yml/enable" || true

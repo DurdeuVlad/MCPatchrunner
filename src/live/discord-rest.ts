@@ -5,7 +5,8 @@ import { ProviderError, redact } from '../health.js';
 import { embedPayload } from '../discord-embed.js';
 
 export type DiscordOptions = {
-  token: string; fetch?: typeof fetch; timeoutMs?: number; baseUrl?: string;
+  /** Exactly one of token (bot) or webhookUrl (channel webhook, no bot application needed). */
+  token?: string; webhookUrl?: string; fetch?: typeof fetch; timeoutMs?: number; baseUrl?: string;
   allowedChannels?: string[]; allowAnyChannel?: boolean; outboxId?: string;
   sleep?: (seconds: number) => Promise<void>;
   /** 'text' (default) posts the stored text as-is; 'embed' lays the same text out as an embed with link buttons. */
@@ -63,9 +64,33 @@ function normalizeBase(value: string | undefined): string {
   return `${base.origin}${base.pathname.replace(/\/+$/, '')}`;
 }
 
+const webhookPattern = /^https:\/\/(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/([1-9][0-9]{16,19})\/([A-Za-z0-9_-]{30,120})$/;
+/** Split a Discord channel webhook URL into its ID and secret token; nothing else is accepted. */
+export function parseWebhookUrl(value: string): { id: string; secret: string } {
+  const match = webhookPattern.exec(value.trim());
+  if (!match) throw new ProviderError('DISCORD_WEBHOOK_URL must be a https://discord.com/api/webhooks/ID/TOKEN URL', 'auth');
+  return { id: match[1]!, secret: match[2]! };
+}
+/** Read which channel a webhook posts to. The webhook URL is its own credential; it is never logged. */
+export async function webhookChannel(url: string, options: { fetch?: typeof fetch; baseUrl?: string; timeoutMs?: number } = {}): Promise<string> {
+  const { id, secret } = parseWebhookUrl(url), base = normalizeBase(options.baseUrl);
+  let response: Response;
+  try { response = await (options.fetch ?? fetch)(`${base}/webhooks/${id}/${secret}`, { redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs ?? 15000) }); }
+  catch (error) { throw new ProviderError(scrub(`Discord webhook lookup failed: ${errorDetail(error)}`, secret), 'unknown'); }
+  let body: unknown;
+  try { body = JSON.parse(await response.text()); } catch { body = undefined; }
+  if (response.status !== 200) throw new ProviderError(rejectionReason(response.status, body, secret), response.status === 401 || response.status === 404 ? 'auth' : 'unknown');
+  const channel = object(body)?.channel_id;
+  if (!validSnowflake(channel)) throw new ProviderError('Discord webhook lookup returned no channel', 'unknown');
+  return channel;
+}
+
 /** Create a Discord REST sink. Rate limits are returned as queued outcomes; the sink never sleeps or retries hiddenly. */
 export function createDiscordSink(options: DiscordOptions): Sink {
-  const token = options.token, timeoutMs = options.timeoutMs ?? 15000, fetcher = options.fetch ?? fetch;
+  const timeoutMs = options.timeoutMs ?? 15000, fetcher = options.fetch ?? fetch;
+  if ((options.token === undefined) === (options.webhookUrl === undefined)) throw new ProviderError('Configure exactly one of a Discord bot token or a webhook URL', 'auth');
+  const hook = options.webhookUrl === undefined ? undefined : parseWebhookUrl(options.webhookUrl);
+  const token = hook ? hook.secret : options.token!;
   if (typeof token !== 'string' || !token || /\s/.test(token) || /[\x00-\x1f\x7f]/.test(token)) throw new ProviderError('Invalid Discord bot token', 'auth');
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new ProviderError('Invalid Discord timeout', 'unknown');
   const outboxId = options.outboxId ?? randomUUID();
@@ -76,17 +101,28 @@ export function createDiscordSink(options: DiscordOptions): Sink {
   const allowed = new Set(options.allowedChannels ?? []);
   for (const channel of allowed) if (!validSnowflake(channel)) throw new ProviderError('Invalid Discord channel allow-list', 'unknown');
 
+  // A webhook serves exactly one channel; learn it once so a wrong destination fails instead of posting elsewhere.
+  let hookChannel: Promise<string> | undefined;
   async function execute(method: 'POST' | 'PATCH', message: Message, messageId?: string): Promise<Outcome> {
-    const local = invalid(message, allowed, allowAny);
+    let local: Outcome | null;
+    if (hook) {
+      local = invalid(message, new Set([message.channel]), true);
+      if (!local) {
+        try { hookChannel ??= webhookChannel(options.webhookUrl!, { fetch: fetcher, baseUrl: options.baseUrl, timeoutMs }); local = (await hookChannel) === message.channel ? null : { state: 'failed', reason: 'Discord channel is not the webhook channel' }; }
+        catch (error) { hookChannel = undefined; local = error instanceof ProviderError && error.kind === 'auth' ? { state: 'failed', reason: scrub(error.message, token) } : { state: 'queued', retryAt: Date.now() / 1000 + defaultRetrySeconds }; }
+      }
+    } else local = invalid(message, allowed, allowAny);
     if (local) return local;
     if (method === 'PATCH' && !validSnowflake(messageId)) return { state: 'failed', reason: 'Invalid Discord message ID' };
-    const path = `/channels/${message.channel}/messages${method === 'PATCH' ? `/${messageId}` : ''}`;
+    const path = hook
+      ? `/webhooks/${hook.id}/${hook.secret}${method === 'PATCH' ? `/messages/${messageId}?with_components=true` : '?wait=true&with_components=true'}`
+      : `/channels/${message.channel}/messages${method === 'PATCH' ? `/${messageId}` : ''}`;
     let response: Response;
     try {
       response = await fetcher(`${base}${path}`, {
         method,
         headers: {
-          Authorization: `Bot ${token}`,
+          ...(hook ? {} : { Authorization: `Bot ${token}` }),
           'User-Agent': 'DiscordBot (https://github.com/DurdeuVlad/MCPatchrunner, 0.1.0)',
           'Content-Type': 'application/json'
         },
@@ -142,14 +178,16 @@ type Environment = Record<string, string | undefined>;
 type EnvironmentOverrides = Partial<Pick<DiscordOptions, 'fetch' | 'timeoutMs' | 'baseUrl' | 'outboxId' | 'sleep'>>;
 /** Build an environment-configured sink. Test and alert channels form the default allow-list; any-channel mode is explicit. */
 export function discordSinkFromEnv(env: Environment = process.env, options: EnvironmentOverrides = {}): Sink {
-  const token = env.DISCORD_BOT_TOKEN;
-  if (!token) throw new ProviderError('DISCORD_BOT_TOKEN is required for the live Discord sink', 'auth');
+  const token = env.DISCORD_BOT_TOKEN, webhookUrl = env.DISCORD_WEBHOOK_URL?.trim();
+  if (token && webhookUrl) throw new ProviderError('Set DISCORD_BOT_TOKEN or DISCORD_WEBHOOK_URL, not both', 'auth');
+  const format = env.DISCORD_MESSAGE_FORMAT?.trim() || 'text';
+  if (format !== 'text' && format !== 'embed') throw new ProviderError('DISCORD_MESSAGE_FORMAT must be text or embed', 'unknown');
+  if (webhookUrl) return createDiscordSink({ ...options, webhookUrl, format });
+  if (!token) throw new ProviderError('DISCORD_BOT_TOKEN or DISCORD_WEBHOOK_URL is required for the live Discord sink', 'auth');
   const ids = [...new Set([env.DISCORD_TEST_CHANNEL_ID, env.DISCORD_ALERT_CHANNEL_ID].map(value => value?.trim()).filter((value): value is string => Boolean(value)))];
   for (const id of ids) if (!validSnowflake(id)) throw new ProviderError('Discord channel environment values must be snowflake IDs', 'unknown');
   const allowAny = env.DISCORD_ALLOW_ANY_CHANNEL === '1';
   if (!allowAny && !ids.length) throw new ProviderError('Discord channel allow-list is empty; set DISCORD_TEST_CHANNEL_ID or DISCORD_ALERT_CHANNEL_ID, or explicitly set DISCORD_ALLOW_ANY_CHANNEL=1', 'unknown');
-  const format = env.DISCORD_MESSAGE_FORMAT?.trim() || 'text';
-  if (format !== 'text' && format !== 'embed') throw new ProviderError('DISCORD_MESSAGE_FORMAT must be text or embed', 'unknown');
   return createDiscordSink({ ...options, token, allowedChannels: ids, allowAnyChannel: allowAny, format });
 }
 

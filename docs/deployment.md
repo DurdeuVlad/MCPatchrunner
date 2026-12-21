@@ -30,6 +30,7 @@ docker compose up -d      # starts dashboard and worker; set the worker variable
 | `DISCORD_TEST_CHANNEL_ID` / `DISCORD_ALERT_CHANNEL_ID` | none | Snowflake allow-list for posts/alerts; at least one is required unless the escape hatch is set |
 | `DISCORD_ALLOW_ANY_CHANNEL` | unset | `1` disables the channel allow-list; unsafe outside a private test deployment |
 | `DISCORD_APPLICATION_ID` / `DISCORD_GUILD_ID` / `DISCORD_ADMIN_USER_ID` | none | Optional gateway slash-command registration and interaction bridge; the worker enables it only when all three are set. Admin IDs may be comma-separated |
+| `DISCORD_WEBHOOK_URL` | none | Channel webhook used instead of `DISCORD_BOT_TOKEN` (set one, not both). Posts and edits go through the webhook with link buttons; the worker refuses any channel other than the webhook's own. Alerts without `DISCORD_ALERT_CHANNEL_ID` go to the log. The URL is a credential: secret store only |
 | `DISCORD_MESSAGE_FORMAT` | `text` | `embed` lays each stored announcement out as a Discord embed: title, notes, Minecraft/loader/release-type fields, link buttons for GitHub and CurseForge, plus the per-source color, banner and logo set with `admin look`. Alerts stay plain text. `text` posts the stored text unchanged |
 | `GITHUB_TOKEN` | unset | Optional read-only GitHub token; public repositories also work within unauthenticated rate limits |
 | `CURSEFORGE_API_KEY` | none | Required when a CurseForge source is configured |
@@ -71,3 +72,14 @@ docker start <container>
 ## Verified locally
 
 On Docker 29.3.1 with a throwaway volume: image build; `healthy` status; `/healthz` 200; unauthenticated API 401; login and source listing; state retained across `docker restart`; backup, refusal to overwrite, state change, stop, restore (with and without `--force`) returning the earlier state; deleting the database file made `/healthz` return 503 and the `HEALTHCHECK` command exit 1 without recreating the file. Not verified: the new compose worker service in Docker, Coolify, a real homelab, TLS proxying, ARM images, or live end-to-end Discord/provider operation. The worker runtime was verified only against local HTTP stub servers; `docker compose config` parses locally but no container was rebuilt or started for this slice.
+
+## GitHub Actions deployment (no server)
+
+`.github/workflows/announce.yml` runs one worker pass every 15 minutes on GitHub-hosted runners for the Durdy Workshop instance, reading the CurseForge projects in `deploy/durdy-workshop/sources.json` and posting through a Discord channel webhook. It needs two repository secrets, `DISCORD_WEBHOOK_URL` and `CURSEFORGE_API_KEY`; until both exist every run is a no-op notice.
+
+- A source listed in `sources.json` is added and baselined on the first pass that sees it, so its existing files are never posted. Add a mod by adding a line.
+- State lives in the Actions cache (`announce-state-*`). A lost cache means the next pass re-baselines: no history flood, but files released during the gap are skipped and earlier posts can no longer be edited.
+- A failed source or cycle fails the run, so GitHub's failed-workflow email is the alert.
+- GitHub may start scheduled runs late under load; expect announcements 15 to 30 minutes after a file becomes public.
+- Each scheduled run re-enables the workflow, because GitHub disables schedules in public repositories after 60 days without activity.
+- No live run has been recorded yet. The pass is verified against local CurseForge and Discord stubs only (`tests-ts/actions-announce.test.mjs`).
