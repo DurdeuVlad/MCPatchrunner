@@ -64,7 +64,7 @@ export function createLiveProviders(dbPath: string, env: Env, options: { needCha
 }
 export type Runtime = { dbPath: string; deps: CycleDeps; interval: number; alertChannel?: string; close(): void };
 /** Validate required environment, persist the sink identity and compose one process-unique worker runtime. */
-export function createRuntime(env: Env): Runtime {
+export function createRuntime(env: Env, log: (line: string) => void = () => {}): Runtime {
   const dbPath = env.DASHBOARD_DB;
   if (!dbPath) throw new Error('DASHBOARD_DB is required');
   const needsCurseforge = listSources(dbPath).some(source => source.provider === 'curseforge');
@@ -72,7 +72,7 @@ export function createRuntime(env: Env): Runtime {
   const live = createLiveProviders(dbPath, env), interval = intervalSeconds(env);
   try {
     const sink = discordSinkFromEnv(env, { outboxId: loadOrCreateSinkId(dbPath), baseUrl: env.DISCORD_API_BASE });
-    const deps: CycleDeps = { providers: live.providers, sink, owner: `${hostname()}-${process.pid}-${randomUUID()}`, leaseSeconds: Math.max(120, interval * 2), ai: createWorkerAi(env) };
+    const deps: CycleDeps = { providers: live.providers, sink, owner: `${hostname()}-${process.pid}-${randomUUID()}`, leaseSeconds: Math.max(120, interval * 2), ai: createWorkerAi(env, log) };
     return { dbPath, deps, interval, alertChannel: env.DISCORD_ALERT_CHANNEL_ID, close: live.close };
   } catch (error) { live.close(); throw error; }
 }
@@ -91,7 +91,7 @@ async function afterCycle(runtime: Runtime, result: CycleResult, log: (line: str
 }
 /** Run exactly one live cycle; the result tells the caller whether any source failed. */
 export async function runWorkerOnce(env: Env, log: (line: string) => void = () => {}): Promise<CycleResult> {
-  const runtime = createRuntime(env);
+  const runtime = createRuntime(env, log);
   try {
     try {
       const result = await runCycle(runtime.dbPath, { ...runtime.deps, log });
@@ -138,7 +138,7 @@ function createWorkerGateway(env: Env, runtime: Runtime, log: (line: string) => 
 
 /** Serve until SIGTERM/SIGINT. The signal stops scheduling and wakes interval/backoff sleeps; an in-flight cycle is awaited, bounded to 30 seconds. */
 export async function serveWorker(env: Env, log: (line: string) => void = line => console.log(line), options: { gatewayFactory?: GatewayFactory } = {}): Promise<void> {
-  const runtime = createRuntime(env), timing = interruptibleSleep();
+  const runtime = createRuntime(env, log), timing = interruptibleSleep();
   let gateway: ReturnType<typeof createGateway> | undefined, gatewayStop: Promise<void> | undefined;
   let stopping = false, forceTimer: NodeJS.Timeout | undefined, forced: (() => void) | undefined;
   const forcedShutdown = new Promise<boolean>(resolve => {

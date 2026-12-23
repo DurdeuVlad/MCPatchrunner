@@ -9,7 +9,8 @@
 #   DISCORD_WEBHOOK_URLS  optional: the mod channels' webhook URLs, separated by spaces or new lines, any order
 #   CURSEFORGE_API_KEY    CurseForge Core API key (console.curseforge.com), not the upload token
 #   OPENAI_API_KEY        optional: lets the AI writer turn each changelog into a short player-facing note in the house style
-#                         (the "ai" block of sources.json). Without it every post uses the plain layout with the changelog.
+#                         (the "ai" block of sources.json: gpt-6.1-terra first, gpt-6-luna if a Terra call fails). Without the key,
+#                         or if both models fail, the post uses the plain layout with the changelog.
 #                         Spend is capped by AI_BUDGET_USD below (US dollars per calendar month, UTC).
 #
 # State (seen files, posted message IDs) lives in the Actions cache. If the cache is ever lost the next

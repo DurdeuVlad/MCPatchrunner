@@ -18,6 +18,7 @@ test('the Durdy Workshop AI block is valid, names the key variable only, and sta
   // Every model the deployment uses has a price in the workflow, or the budget check refuses AI.
   const workflow = readFileSync(new URL('../.github/workflows/announce.yml', import.meta.url), 'utf8');
   const prices = JSON.parse(/AI_PRICES_JSON: '(.+)'/.exec(workflow)[1]);
-  for (const role of [config.ai.luna, config.ai.terra]) assert.ok(prices[role.model], `${role.model} has no price`);
+  for (const role of [config.ai.luna, config.ai.terra]) for (const model of [role.model, role.fallbackModel]) assert.ok(prices[model], `${model} has no price`);
+  assert.equal(saved.terra.fallbackModel, 'gpt-6-luna');
   assert.match(workflow, /AI_BUDGET_USD: '\d+(\.\d+)?'/);
 });
