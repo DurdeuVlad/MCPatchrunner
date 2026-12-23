@@ -4,12 +4,15 @@
  *     when a webhook serves that channel, otherwise at the default webhook's channel. Adding baselines it: files that
  *     already exist are recorded as seen and never posted. A source whose channel changed is moved.
  *  3. Applies each source's embed look, then runs exactly one worker cycle, which posts new public files.
+ *  3b. When sources.json has an "ai" block, it becomes the AI writing settings (mode, models, house-style instructions). AI writing only runs
+ *     when the key variable it names is set and AI_BUDGET_USD and AI_PRICES_JSON allow it; otherwise posts use the plain layout.
  *  4. Once a day, after digest.hourUtc, posts one short digest of the day's posts to the digest channel, pinging only
  *     digest.mentionRole. Posts that already went to the digest channel are not listed again.
  *  Webhook URLs and keys come from the environment only and are never printed. Exit code 1 means something failed. */
 import { readFileSync } from 'node:fs';
 import { addSource, editSource, listSources } from '../dist/sources.js';
 import { setLook } from '../dist/looks.js';
+import { setAiSettings } from '../dist/ai-settings.js';
 import { postWebhook, webhookInfo } from '../dist/live/discord-rest.js';
 import { createLiveProviders, runWorkerOnce } from '../dist/worker-cli.js';
 import { digestDue, digestMessage, digestText, lastDigestDay, pendingDigestItems, recordDigest } from '../dist/digest.js';
@@ -64,6 +67,11 @@ try {
       const look = entry.look ?? {};
       if (look.color || look.image || look.thumbnail) setLook(db, 'curseforge', id, { ...(look.color ? { color: look.color } : {}), ...(look.image ? { imageUrl: look.image } : {}), ...(look.thumbnail ? { thumbnailUrl: look.thumbnail } : {}) });
     } catch (error) { setupFailed = true; console.error(`Could not set up ${entry.name} (${id}): ${message(error)}`); }
+  }
+
+  if (config.ai) {
+    try { setAiSettings(db, config.ai); }
+    catch (error) { setupFailed = true; console.error(`AI settings in sources.json are invalid: ${message(error)}`); }
   }
 
   const workerEnv = { ...env, DISCORD_WEBHOOK_URLS: [...hooks.values()].join(' ') };

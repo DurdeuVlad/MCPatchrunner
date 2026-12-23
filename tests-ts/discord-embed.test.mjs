@@ -37,7 +37,7 @@ test('a GitHub announcement becomes an embed with a GitHub button, no em-dash ti
 test('a CurseForge announcement fills Minecraft, loader, Java, release type and file fields and drops client/server tags', () => {
   const { content } = render(cfFile(), { displayName: 'Gatehouse' }, '<p>New <b>gate</b> sounds.</p>');
   const embed = embedPayload(content).embeds[0];
-  assert.equal(embed.title, 'Gatehouse: Gatehouse 1.2.2');
+  assert.equal(embed.title, 'Gatehouse 1.2.2');
   assert.equal(embed.description, 'New gate sounds.');
   assert.deepEqual(embed.fields, [
     { name: 'Minecraft', value: '1.21.1', inline: true },

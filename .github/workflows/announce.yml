@@ -8,6 +8,9 @@
 #                         Mods without a webhook of their own post here in full.
 #   DISCORD_WEBHOOK_URLS  optional: the mod channels' webhook URLs, separated by spaces or new lines, any order
 #   CURSEFORGE_API_KEY    CurseForge Core API key (console.curseforge.com), not the upload token
+#   OPENAI_API_KEY        optional: lets the AI writer turn each changelog into a short player-facing note in the house style
+#                         (the "ai" block of sources.json). Without it every post uses the plain layout with the changelog.
+#                         Spend is capped by AI_BUDGET_USD below (US dollars per calendar month, UTC).
 #
 # State (seen files, posted message IDs) lives in the Actions cache. If the cache is ever lost the next
 # run re-baselines: nothing old is posted, but files released during the gap are skipped.
@@ -36,6 +39,10 @@ jobs:
       DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
       DISCORD_WEBHOOK_URLS: ${{ secrets.DISCORD_WEBHOOK_URLS }}
       CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      AI_BUDGET_USD: '2'
+      # USD per million tokens, used for the budget check; update if OpenAI changes its prices.
+      AI_PRICES_JSON: '{"gpt-6-luna":{"inputPerMTok":0.1,"outputPerMTok":0.5},"gpt-6.1-terra":{"inputPerMTok":1,"outputPerMTok":5}}'
       DISCORD_MESSAGE_FORMAT: embed
       POLL_INTERVAL_SECONDS: '300'
     steps:

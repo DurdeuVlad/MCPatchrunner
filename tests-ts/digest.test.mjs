@@ -33,3 +33,10 @@ test('only the configured role can be pinged', () => {
   assert.deepEqual(digestMessage('hi', '700000000000000007'), { content: '<@&700000000000000007>\nhi', allowed_mentions: { parse: [], roles: ['700000000000000007'] } });
   assert.throws(() => digestMessage('hi', 'everyone'), /role ID/);
 });
+
+test('an AI headline becomes the mod line, and a title that already names the mod is not repeated', () => {
+  const ai = { ...item('1', 1, 'Straja', 'Straja 1.2.0'), summary: 'English first, Romanian as a translation' };
+  const text = digestText([ai, item('2', 2, 'Boats', 'boats-2.0')], undefined, new Date('2026-12-23T18:00:00Z'));
+  assert.match(text, /^- \*\*Straja 1\.2\.0\*\*: English first, Romanian as a translation\. <#200000000000000002>$/m);
+  assert.match(text, /^- \*\*Boats\*\*: boats-2\.0 <#200000000000000002>$/m);
+});

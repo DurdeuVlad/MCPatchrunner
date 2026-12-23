@@ -21,7 +21,7 @@ test('valid copy is composed by the application with identity, links, compatibil
   const p = provider(JSON.stringify(copy({ warnings: ['Back up your world before upgrading.', 'Mods may need an update.'] })));
   const result = await run(p);
   assert.deepEqual([result.mode, result.attempts], ['ai', 1]);
-  assert.equal(result.content, ['**Repo — v1.1.0**', 'Faster startup', 'This release starts the game faster.', '• Startup is quicker.', 'Warnings:', '⚠ Back up your world before upgrading.', '⚠ Mods may need an update.', 'Compatibility: 1.21.1, fabric', `Full release: ${ctx.links[0]}`, `Also on: ${ctx.links[1]}`].join('\n'));
+  assert.equal(result.content, ['Repo — v1.1.0', '**Faster startup**', 'This release starts the game faster.', '- Startup is quicker.', '**Heads up:** Back up your world before upgrading.', '**Heads up:** Mods may need an update.', '', 'Compatibility: 1.21.1, fabric', `Full release: ${ctx.links[0]}`, `Also on: ${ctx.links[1]}`].join('\n'));
   const [head, json, ...rest] = p.calls[0].request.input.split('\n');
   assert.equal(head, PROMPT_PREAMBLE); assert.deepEqual(rest, []);
   assert.deepEqual(JSON.parse(json).excerpts.map(e => e.id), ['notes', 'pr:7']);
@@ -32,11 +32,11 @@ test('valid copy is composed by the application with identity, links, compatibil
 
 test('report warnings survive even if the model omits them, and survive length trimming', async () => {
   const noWarn = await run(provider(JSON.stringify(copy())));
-  assert.match(noWarn.content, /⚠ Back up your world before upgrading\./);
+  assert.match(noWarn.content, /\*\*Heads up:\*\* Back up your world before upgrading\./);
   const bullets = Array.from({ length: 6 }, (_, i) => ({ text: `Bullet ${i} ${'z'.repeat(190)}`, evidence: ['pr:7'] }));
   const warns = ['A' + 'a'.repeat(279), 'B' + 'b'.repeat(279)];
   const long = await run(provider(JSON.stringify(copy({ summary: 's'.repeat(300), bullets }))), {}, report({ warnings: warns }));
-  assert.equal(long.mode, 'ai'); assert.ok(long.content.length <= COPY_LIMITS.message); for (const w of warns) assert.ok(long.content.includes(`⚠ ${w}`)); assert.ok((long.content.match(/•/g) ?? []).length < 6);
+  assert.equal(long.mode, 'ai'); assert.ok(long.content.length <= COPY_LIMITS.message); for (const w of warns) assert.ok(long.content.includes(`**Heads up:** ${w}`)); assert.ok((long.content.match(/^- /gm) ?? []).length < 6);
   assert.match(long.content, /Full release:/);
   const huge = report({ warnings: Array.from({ length: 8 }, (_, i) => `Warning ${i} ${'w'.repeat(280)}`) });
   const result = await run(provider(JSON.stringify(copy())), {}, huge);
@@ -97,5 +97,14 @@ test('source text and model output cannot add unapproved links or pings', async 
 test('excerpts and composition helpers are bounded and deterministic', () => {
   assert.deepEqual(excerpts(report({ changes: [{ text: 'x', evidence: ['pr:8'] }] }), pack()).map(e => e.id), ['pr:8']);
   assert.equal(excerpts(report(), pack('n'.repeat(5000))).find(e => e.id === 'notes').text.length, COPY_LIMITS.excerpt);
-  assert.equal(compose(copy({ bullets: [] }), report({ warnings: [] }), { ...ctx, compatibility: undefined, links: [] }), '**Repo — v1.1.0**\nFaster startup\nThis release starts the game faster.');
+  assert.equal(compose(copy({ bullets: [] }), report({ warnings: [] }), { ...ctx, compatibility: undefined, links: [] }), 'Repo — v1.1.0\n**Faster startup**\nThis release starts the game faster.');
+});
+
+test('the copy follows the house style: em and en dashes in model text become commas', async () => {
+  const p = provider(JSON.stringify(copy({ headline: 'Faster startup — finally', bullets: [{ text: '**Fixed:** a crash – on login', evidence: ['pr:7'] }] })));
+  const result = await run(p);
+  assert.equal(result.mode, 'ai');
+  assert.match(result.content, /\*\*Faster startup, finally\*\*/);
+  assert.match(result.content, /^- \*\*Fixed:\*\* a crash, on login$/m);
+  assert.doesNotMatch(result.content.split('\n').slice(1).join('\n'), /[\u2013\u2014]/);
 });

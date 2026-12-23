@@ -40,12 +40,19 @@ function linkLabel(prefix: string, url: URL): string {
   if (prefix === 'Download') return 'Download';
   return url.hostname.endsWith('curseforge.com') ? 'CurseForge' : 'GitHub';
 }
+/** `Name — tag` becomes `Name: tag`, or just the tag when it already starts with the name (CurseForge file titles often do: "Straja 1.2.0"). */
+function heading(line: string): string {
+  const at = line.indexOf(' — ');
+  if (at < 0) return line.trim();
+  const name = line.slice(0, at).trim(), tag = line.slice(at + 3).trim();
+  return tag.toLowerCase().startsWith(name.toLowerCase()) ? tag : `${name}: ${tag}`;
+}
 const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
 /** Build the Discord message body. Mentions stay disabled; the visible content is empty so the embed carries the post. */
 export function embedPayload(content: string, look: Look = {}): EmbedPayload {
   const lines = content.split('\n');
-  const title = clip((lines.shift() ?? '').replace(/ — /g, ': ').trim() || 'New release', 256);
+  const title = clip(heading(lines.shift() ?? '') || 'New release', 256);
   const linkPattern = /^(Full release|Full file|Download|- ([^:\n]{1,150})): (\S+)$/, metaPattern = /^(Release type|Compatibility|File): (.+)$/;
   // Only a trailing run of metadata lines (ending at a blank line or the end) is metadata; the same words inside notes stay text.
   const tail = new Array<boolean>(lines.length).fill(false);

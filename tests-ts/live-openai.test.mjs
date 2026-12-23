@@ -176,7 +176,7 @@ test('end-to-end worker AI mode posts validated copy with the original link, rec
   assert.equal(result.failed.length, 0);
   assert.equal(posts(w.discord).length, 1);
   const content = posts(w.discord)[0].content;
-  assert.match(content, /\*\*Repo — v2\*\*/);
+  assert.match(content, /^Repo — v2\n\*\*/);
   assert.match(content, /Startup improved/);
   assert.match(content, /Startup is faster\./);
   assert.match(content, /Full release: https:\/\/github\.com\/owner\/repo\/releases\/tag\/v2/);
