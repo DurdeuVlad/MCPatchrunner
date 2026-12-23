@@ -75,7 +75,7 @@ function makeProvider(path: string, env: Env, roleName: 'luna' | 'terra', creden
   });
   return {
     complete: (request, signal) => {
-      if (!budgetAllows(path, now(), cap, model, Buffer.byteLength(request.input) + Buffer.byteLength(request.instructions), MAX_OUTPUT_TOKENS, prices, env.AI_ALLOW_UNPRICED === '1')) throw new Error('AI budget exhausted');
+      if (!budgetAllows(path, now(), cap, request.model, Buffer.byteLength(request.input) + Buffer.byteLength(request.instructions), MAX_OUTPUT_TOKENS, prices, env.AI_ALLOW_UNPRICED === '1')) throw new Error('AI budget exhausted');
       return inner.complete(request, signal);
     }
   };
@@ -112,12 +112,24 @@ export async function enhanceQueuedContent(path: string, source: SourceConfig, d
             pack = built;
             ctx = { displayName: source.displayName, tag: files[0]!.displayName, links: files.length === 1 && files[0]!.downloadUrl ? [files[0]!.sourceUrl, files[0]!.downloadUrl] : [...new Set(files.map(file => file.sourceUrl))], linkLabels: files.length === 1 && files[0]!.downloadUrl ? ['Full file', 'Download'] : undefined, compatibility: [...new Set(files.flatMap(file => file.gameVersions))].join(', ') };
           }
-          const report = await generateReport(path, pack, { model: lunaModel, instructions: settings.instructions, timeoutMs: settings.luna.timeoutMs }, luna, now);
+          let report = await generateReport(path, pack, { model: lunaModel, instructions: settings.instructions, timeoutMs: settings.luna.timeoutMs }, luna, now);
+          const lunaFallback = settings.luna.fallbackModel;
+          if (!report.ok && lunaFallback && lunaFallback !== lunaModel) {
+            log(`AI evidence report failed on ${lunaModel} (${report.reason}); trying ${lunaFallback}`);
+            report = await generateReport(path, pack, { model: lunaFallback, instructions: settings.instructions, timeoutMs: settings.luna.timeoutMs }, luna, now);
+          }
           if (!report.ok) { log(`AI evidence report unavailable for ${source.provider} announcement: ${report.reason}`); continue; }
           const terraInstructions = `${TERRA_RULES}\n${settings.instructions}`;
           const terraEstimate = Buffer.byteLength(terraInput(report.report, pack)) + Buffer.byteLength(terraInstructions);
-          const terraBlocked = overBudget(path, now(), cap) || !budgetAllows(path, now(), cap, terraModel, terraEstimate, MAX_OUTPUT_TOKENS, prices, env.AI_ALLOW_UNPRICED === '1');
-          const written = await writeAnnouncement(report.report, pack, ctx, { enabled: true, model: terraModel, style: settings.instructions, timeoutMs: settings.terra.timeoutMs, overBudget: terraBlocked }, terra, row.content);
+          const write = (model: string) => writeAnnouncement(report.report, pack, ctx, { enabled: true, model, style: settings.instructions, timeoutMs: settings.terra!.timeoutMs,
+            overBudget: overBudget(path, now(), cap) || !budgetAllows(path, now(), cap, model, terraEstimate, MAX_OUTPUT_TOKENS, prices, env.AI_ALLOW_UNPRICED === '1') }, terra, row.content);
+          let written = await write(terraModel);
+          const terraFallback = settings.terra.fallbackModel;
+          // Fall back only when the model itself failed (unavailable, timed out, invalid answer), not when AI was skipped on purpose.
+          if (written.mode !== 'ai' && terraFallback && terraFallback !== terraModel && written.attempts > 0) {
+            log(`AI writing failed on ${terraModel} (${written.reason ?? 'unknown reason'}); trying ${terraFallback}`);
+            written = await write(terraFallback);
+          }
           if (written.mode === 'ai' && written.content.length <= 2000) rewrite(db, source, row.id, row.content, written.content);
           else if (written.mode !== 'ai') log(`AI announcement writing fell back for ${source.provider}: ${written.reason ?? 'unknown reason'}`);
         } catch (error) { log(`AI enhancement skipped: ${redact(error instanceof Error ? error.message : 'unknown error')}`); }

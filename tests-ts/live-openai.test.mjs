@@ -176,7 +176,7 @@ test('end-to-end worker AI mode posts validated copy with the original link, rec
   assert.equal(result.failed.length, 0);
   assert.equal(posts(w.discord).length, 1);
   const content = posts(w.discord)[0].content;
-  assert.match(content, /\*\*Repo — v2\*\*/);
+  assert.match(content, /^Repo — v2\n\*\*/);
   assert.match(content, /Startup improved/);
   assert.match(content, /Startup is faster\./);
   assert.match(content, /Full release: https:\/\/github\.com\/owner\/repo\/releases\/tag\/v2/);
@@ -347,4 +347,24 @@ test('opt-in real OpenAI smoke call', { skip: !(process.env.LIVE === '1' && proc
   const written = await writeAnnouncement(report.report, pack, { displayName: 'Repo', tag: 'v1.0.0', links: ['https://github.com/owner/repo/releases/tag/v1.0.0'] }, { enabled: true, model: process.env.TERRA_MODEL, style: '', timeoutMs: 30000 }, providerFor('terra'), 'basic');
   assert.equal(written.mode, 'ai');
   console.log('live OpenAI usage', usage);
+});
+
+test('end-to-end worker tries each role\'s fallback model once when the first model fails, and still posts AI copy', async () => {
+  const handler = (request, response) => request.body.model === 'big-test' ? send(response, 500, { error: 'overloaded' }) : openAiHandler(request, response);
+  const prices = JSON.stringify({ 'big-test': { inputPerMTok: 1, outputPerMTok: 2 }, 'luna-test': { inputPerMTok: 1, outputPerMTok: 2 }, 'terra-test': { inputPerMTok: 1, outputPerMTok: 2 } });
+  const w = await githubWorld({ openaiHandler: handler, env: { AI_PRICES_JSON: prices } });
+  setAiSettings(w.db, {
+    luna: { model: 'big-test', fallbackModel: 'luna-test', credentialEnv: 'OPENAI_API_KEY', timeoutMs: 3000 },
+    terra: { model: 'big-test', fallbackModel: 'terra-test', credentialEnv: 'OPENAI_API_KEY', timeoutMs: 3000 }
+  });
+  const logs = [];
+  const result = await runWorkerOnce(w.env, line => logs.push(line));
+  assert.equal(result.failed.length, 0);
+  assert.deepEqual(w.openai.requests.map(row => row.body.model), ['big-test', 'luna-test', 'big-test', 'terra-test']);
+  assert.match(posts(w.discord)[0].content, /Startup is faster\./);
+  assert.ok(logs.some(line => /failed on big-test.*trying terra-test/.test(line)));
+});
+
+test('a fallback model must differ from the main model', () => {
+  assert.throws(() => setAiSettings(temp(), { luna: { model: 'a', fallbackModel: 'a', credentialEnv: 'OPENAI_API_KEY' } }), /fallbackModel/);
 });

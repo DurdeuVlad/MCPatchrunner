@@ -71,7 +71,7 @@ test('the Actions pass baselines new sources silently, then posts only new files
   assert.equal(posts.length, 1);
   assert.equal(posts[0].url, `/webhooks/${hookId}/${secret}?wait=true&with_components=true`);
   const body = JSON.parse(posts[0].body);
-  assert.equal(body.embeds[0].title, 'Mod: Mod 11');
+  assert.equal(body.embeds[0].title, 'Mod 11');
   assert.equal(body.embeds[0].color, 0x3ba55c);
   assert.deepEqual(body.embeds[0].image, { url: 'https://raw.githubusercontent.com/o/r/main/banner.png' });
   assert.deepEqual(body.embeds[0].fields.slice(0, 3).map(field => field.value), ['1.21.1', 'NeoForge', 'Beta']);

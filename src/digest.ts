@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 /** A once-a-day summary of the release posts that went out in each mod's own channel.
  *  Full notes stay in the mod channels; the digest gives the main announcements channel one short line per mod
  *  with a jump link, so a busy release day is one message instead of one per mod. */
-export type DigestItem = { projectId: string; fileId: bigint; name: string; title: string; channel: string; messageId: string };
+export type DigestItem = { projectId: string; fileId: bigint; name: string; title: string; channel: string; messageId: string; summary?: string };
 
 function schema(db: DatabaseSync): void {
   db.exec('CREATE TABLE IF NOT EXISTS digest_items (project_id TEXT NOT NULL, file_id INTEGER NOT NULL, digested_at REAL NOT NULL, PRIMARY KEY(project_id, file_id));');
@@ -21,9 +21,11 @@ export function pendingDigestItems(path: string): DigestItem[] {
       ORDER BY a.published, a.file_id`);
     query.setReadBigInts(true);
     return query.all().map(row => {
-      const heading = String(row.content).split('\n')[0] ?? '', name = String(row.display_name);
+      const [heading = '', second = ''] = String(row.content).split('\n'), name = String(row.display_name);
       const title = (heading.includes(' — ') ? heading.slice(heading.indexOf(' — ') + 3) : heading).replace(/\.jar$/i, '');
-      return { projectId: String(row.project_id), fileId: row.file_id as bigint, name, title: title.trim() || name, channel: String(row.channel), messageId: String(row.message_id) };
+      // AI-written posts put a bold one-line headline under the heading; it becomes the mod's line in the digest.
+      const headline = /^\*\*([^*\n]{1,120})\*\*$/.exec(second.trim())?.[1]?.trim();
+      return { projectId: String(row.project_id), fileId: row.file_id as bigint, name, title: title.trim() || name, channel: String(row.channel), messageId: String(row.message_id), ...(headline ? { summary: headline } : {}) };
     });
   } finally { db.close(); }
 }
@@ -48,7 +50,8 @@ export function digestText(items: DigestItem[], guild: string | undefined, date:
   for (const { item, count } of latest.values()) {
     const link = guild ? `https://discord.com/channels/${guild}/${item.channel}/${item.messageId}` : `<#${item.channel}>`;
     const more = count > 1 ? ` (+${count - 1} more)` : '';
-    lines.push(`- **${item.name}**: ${item.title}${more} ${link}`.slice(0, 300));
+    const label = item.title.toLowerCase().startsWith(item.name.toLowerCase()) ? item.title : `${item.name} ${item.title}`;
+    lines.push((item.summary ? `- **${label}**${more}: ${item.summary}. ${link}` : `- **${item.name}**: ${item.title}${more} ${link}`).slice(0, 300));
   }
   let text = head;
   for (const [index, line] of lines.entries()) {

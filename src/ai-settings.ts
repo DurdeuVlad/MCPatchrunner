@@ -6,7 +6,8 @@ import { transaction } from './announce.js';
 import { scrub } from './health.js';
 import { getSource, type SourceRef } from './sources.js';
 
-export type Role = { model: string; credentialEnv: string; timeoutMs: number };
+/** fallbackModel: optional second model, same provider and key, tried once when the first model's call fails or its answer is rejected. */
+export type Role = { model: string; credentialEnv: string; timeoutMs: number; fallbackModel?: string };
 export type AiSettings = { mode: 'basic' | 'ai'; luna: Role | null; terra: Role | null; instructions: string };
 export type Override = { mode?: 'basic' | 'ai'; instructions?: string };
 export type Env = Record<string, string | undefined>;
@@ -27,12 +28,14 @@ function instructions(value: unknown): string {
 }
 function role(value: unknown, label: string): Role | null {
   if (value === null) return null;
-  const v = only(value, ['model', 'credentialEnv', 'timeoutMs'], label);
-  if (typeof v.model !== 'string' || !/^[\w.:\/-]{1,100}$/.test(v.model)) throw new BaselineError(`${label} model must be 1–100 characters of letters, digits and . : / _ -`);
+  const v = only(value, ['model', 'credentialEnv', 'timeoutMs', 'fallbackModel'], label);
+  const modelName = (m: unknown) => typeof m === 'string' && /^[\w.:\/-]{1,100}$/.test(m);
+  if (!modelName(v.model)) throw new BaselineError(`${label} model must be 1–100 characters of letters, digits and . : / _ -`);
+  if (v.fallbackModel !== undefined && (!modelName(v.fallbackModel) || v.fallbackModel === v.model)) throw new BaselineError(`${label} fallbackModel must be a different model name of 1–100 characters of letters, digits and . : / _ -`);
   if (typeof v.credentialEnv !== 'string' || !/^[A-Z][A-Z0-9_]{1,63}$/.test(v.credentialEnv)) throw new BaselineError(`${label} credentialEnv must be the NAME of an environment variable (uppercase letters, digits, underscores), not the key itself`);
   const timeoutMs = v.timeoutMs === undefined ? 30000 : v.timeoutMs;
   if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) throw new BaselineError(`${label} timeoutMs must be 1000–120000`);
-  return { model: v.model, credentialEnv: v.credentialEnv, timeoutMs };
+  return { model: v.model as string, credentialEnv: v.credentialEnv, timeoutMs, ...(v.fallbackModel === undefined ? {} : { fallbackModel: v.fallbackModel as string }) };
 }
 const mode = (v: unknown): 'basic' | 'ai' => { if (v !== 'basic' && v !== 'ai') throw new BaselineError("mode must be 'basic' or 'ai'"); return v; };
 function requireRoles(s: AiSettings): void { if (s.mode === 'ai' && (!s.luna || !s.terra)) throw new BaselineError('AI mode needs both the luna and terra roles configured'); }

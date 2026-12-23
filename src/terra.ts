@@ -10,13 +10,17 @@ export type Context = { displayName: string; tag: string; links: string[]; compa
 export type Copy = { version: 1; headline: string; summary: string; bullets: { text: string; evidence: string[] }[]; warnings: string[] };
 export type WriteResult = { mode: 'ai' | 'basic'; content: string; attempts: number; reason?: string };
 
-export const TERRA_RULES = 'You write short Discord announcement copy from a verified evidence report. Return only JSON: {"version":1,"headline":string,"summary":string,"bullets":[{"text":string,"evidence":[ids]}],"warnings":[string]}. Use only the supplied report and excerpts, cite ids from the excerpts for every bullet, and never add links, mentions or claims that are not supported. You have no tools.';
+export const TERRA_RULES = 'You write a short Discord release note for players and server owners from a verified evidence report. Return only JSON: {"version":1,"headline":string,"summary":string,"bullets":[{"text":string,"evidence":[ids]}],"warnings":[string]}. '
+  + 'headline: one plain line (no period at the end) saying what this release means for the player; it is also the mod\'s line in the daily digest. summary: at most one sentence of context, or the release this one includes. '
+  + 'bullets: the changes that matter most to a player, most important first, each starting with a short bold lead such as "**Fixed:** ..." or "**Shark buckets** keep ...". warnings: what a server owner or modpack must do when updating. '
+  + 'Plain English, concrete numbers where the evidence has them, no em dashes, no hype. Use only the supplied report and excerpts, cite ids from the excerpts for every bullet, and never add links, mentions or claims that are not supported. You have no tools.';
 const forbidden = /@everyone|@here|<[@#&!]|https?:\/\/|discord\.gg/i;
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 function line(value: unknown, label: string, max: number): string {
   if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error(`${label} must be 1–${max} characters`);
   if (forbidden.test(value) || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(value)) throw new Error(`${label} contains a link, mention or control character`);
-  return value.trim();
+  // House style: no em or en dashes in posts. A dash used as a pause becomes a comma.
+  return value.trim().replace(/\s*[\u2013\u2014]\s*/g, ', ');
 }
 /** Excerpts offered to the model: only evidence the Luna report actually cited. */
 export function excerpts(report: Report, pack: EvidencePack): { id: string; text: string }[] {
@@ -35,11 +39,15 @@ export function validateCopy(value: unknown, allowed: Set<string>): Copy {
   });
   return { version: 1, headline: line(value.headline, 'headline', COPY_LIMITS.headline), summary: line(value.summary, 'summary', COPY_LIMITS.summary), bullets, warnings: value.warnings.map((w, i) => line(w, `warning ${i + 1}`, COPY_LIMITS.summary)) };
 }
-/** Application-owned message layout. Report warnings always appear; bullets are dropped from the end if the message is too long, and null means it cannot fit. */
+/** Application-owned message layout, in the house style of the hand-written Discord notes: a bold headline, an optional sentence, bullets that start with a bold lead,
+ *  a "Heads up" line for each warning, then the metadata and links that the embed turns into fields and buttons. The first line stays `Name — tag` because the embed
+ *  title and the digest read it (the embed shows it as `Name: tag`). Report warnings always appear; bullets are dropped from the end if the message is too long, and
+ *  null means it cannot fit. */
 export function compose(copy: Copy, report: Report, ctx: Context): string | null {
   const warnings = [...new Set([...report.warnings, ...copy.warnings])];
-  const build = (n: number) => [`**${ctx.displayName} — ${ctx.tag}**`, copy.headline, copy.summary, ...copy.bullets.slice(0, n).map(b => `• ${b.text}`),
-    ...(warnings.length ? ['Warnings:', ...warnings.map(w => `⚠ ${w}`)] : []), ...(ctx.compatibility ? [`Compatibility: ${ctx.compatibility}`] : []), ...ctx.links.map((l, i) => `${ctx.linkLabels?.[i] ?? (i === 0 ? 'Full release' : 'Also on')}: ${l}`)].join('\n');
+  const meta = [...(ctx.compatibility ? [`Compatibility: ${ctx.compatibility}`] : []), ...ctx.links.map((l, i) => `${ctx.linkLabels?.[i] ?? (i === 0 ? 'Full release' : 'Also on')}: ${l}`)];
+  const build = (n: number) => [`${ctx.displayName} — ${ctx.tag}`, `**${copy.headline}**`, copy.summary, ...copy.bullets.slice(0, n).map(b => `- ${b.text}`),
+    ...warnings.map(w => `**Heads up:** ${w}`), ...(meta.length ? ['', ...meta] : [])].join('\n');
   for (let n = copy.bullets.length; n >= 0; n--) { const text = build(n); if (text.length <= COPY_LIMITS.message) return text; }
   return null;
 }
