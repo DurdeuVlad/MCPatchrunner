@@ -80,6 +80,7 @@ On Docker 29.3.1 with a throwaway volume: image build; `healthy` status; `/healt
 
 - `DISCORD_WEBHOOK_URL`: the webhook of the announcement channel. Mods whose own channel has no webhook post here in full.
 - `DISCORD_WEBHOOK_URLS` (optional): the mod channels' webhooks, one per line. Each source in `sources.json` names its `channel`; its posts go to the webhook serving that channel. Add a webhook later and the next run moves the mod to its channel.
+- `DISCORD_WEBHOOK_URL_CFR` (optional): the `#cfr-addons` webhook in a secret of its own. GitHub can only replace a secret, so adding one URL to `DISCORD_WEBHOOK_URLS` means pasting all of them again. The workflow joins both secrets, and a mod added later can follow the same pattern.
 - `digest` in `sources.json`: once a day after `hourUtc`, one short message in `channel` lists the day's posts from the mod channels, one line per mod with a jump link, and pings only `mentionRole` (a role ID; never `@everyone` or `@here`). Posts that went to the digest channel in full are not listed again.
 
 This follows the pattern of busy mod Discords: full notes where a mod's players already are, one summary in the main channel, and an opt-in role ping instead of `@everyone`.
