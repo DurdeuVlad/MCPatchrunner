@@ -7,6 +7,8 @@
 #   DISCORD_WEBHOOK_URL   webhook of the announcement channel (Server Settings > Integrations > Webhooks).
 #                         Mods without a webhook of their own post here in full.
 #   DISCORD_WEBHOOK_URLS  optional: the mod channels' webhook URLs, separated by spaces or new lines, any order
+#   DISCORD_WEBHOOK_URL_CFR  optional: the #cfr-addons webhook, kept apart because GitHub can only replace a secret,
+#                         never show it or add to it. A mod added later can get its own secret the same way.
 #   CURSEFORGE_API_KEY    CurseForge Core API key (console.curseforge.com), not the upload token
 #   OPENAI_API_KEY        optional: lets the AI writer turn each changelog into a short player-facing note in the house style
 #                         (the "ai" block of sources.json: gpt-6.1-terra first, gpt-6-luna if a Terra call fails). Without the key,
@@ -38,7 +40,7 @@ jobs:
     env:
       DASHBOARD_DB: ${{ github.workspace }}/state/state.db
       DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-      DISCORD_WEBHOOK_URLS: ${{ secrets.DISCORD_WEBHOOK_URLS }}
+      DISCORD_WEBHOOK_URLS: ${{ secrets.DISCORD_WEBHOOK_URLS }} ${{ secrets.DISCORD_WEBHOOK_URL_CFR }}
       CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       AI_BUDGET_USD: '2'
@@ -50,7 +52,7 @@ jobs:
       - name: Skip until the secrets exist
         id: ready
         run: |
-          if { [ -z "$DISCORD_WEBHOOK_URL" ] && [ -z "$DISCORD_WEBHOOK_URLS" ]; } || [ -z "$CURSEFORGE_API_KEY" ]; then
+          if { [ -z "$DISCORD_WEBHOOK_URL" ] && [ -z "${DISCORD_WEBHOOK_URLS//[[:space:]]/}" ]; } || [ -z "$CURSEFORGE_API_KEY" ]; then
             echo "::notice::A Discord webhook secret or CURSEFORGE_API_KEY is not set; nothing to do."
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else

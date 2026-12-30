@@ -11,6 +11,7 @@
     {"projectId": "1798125", "name": "Create: Contour", "channel": "1568599697025671190", "types": ["release", "beta", "alpha"], "look": {"color": "#C27C0E"}},
     {"projectId": "1800797", "name": "Dungeon World", "channel": "1571507266186776726", "types": ["release", "beta", "alpha"], "look": {"color": "#6B4F3A"}},
     {"projectId": "1807428", "name": "StoryNPCs", "channel": "1568345826218999819", "types": ["release", "beta", "alpha"], "look": {"color": "#16A085"}},
-    {"projectId": "1699446", "name": "ItemGraph", "channel": "1568291947741839511", "types": ["release", "beta", "alpha"], "look": {"color": "#7F8C8D"}}
+    {"projectId": "1699446", "name": "ItemGraph", "channel": "1568291947741839511", "types": ["release", "beta", "alpha"], "look": {"color": "#7F8C8D"}},
+    {"projectId": "1916157", "name": "CFR Addons for Create", "channel": "1587771174853550213", "types": ["release", "beta", "alpha"], "look": {"color": "#C62828"}}
   ]
 }
